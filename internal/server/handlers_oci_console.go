@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/crossgg/cloud-vm-manager/internal/provider/oci"
 	"github.com/gin-gonic/gin"
 )
 
@@ -55,6 +56,27 @@ func getOCIAccountOverview(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, overview)
+}
+
+func getOCICostAnalysis(c *gin.Context) {
+	ociSvc, ok := getOCIAccountService(c)
+	if !ok {
+		return
+	}
+	req := oci.OCICostAnalysisRequest{
+		StartDate:     c.Query("startDate"),
+		EndDate:       c.Query("endDate"),
+		Granularity:   c.Query("granularity"),
+		QueryType:     c.Query("queryType"),
+		GroupBy:       c.Query("groupBy"),
+		ServiceFilter: c.Query("service"),
+	}
+	result, err := ociSvc.QueryCostAnalysis(req)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // --- IAM Handlers ---

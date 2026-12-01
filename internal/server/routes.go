@@ -140,6 +140,7 @@ func SetupRouter(authService *auth.AuthService) *gin.Engine {
 
 	// OCI Console: Overview, IAM, Object Storage
 	r.GET("/api/oci/:account/overview", getOCIAccountOverview)
+	r.GET("/api/oci/:account/cost-analysis", getOCICostAnalysis)
 	r.GET("/api/oci/:account/iam", listOCIIAM)
 	r.POST("/api/oci/:account/iam/users", createOCIIAMUser)
 	r.DELETE("/api/oci/:account/iam/users/:userID", deleteOCIIAMUser)

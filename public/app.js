@@ -5268,6 +5268,7 @@ function switchOCITab(tab) {
 
   const paneMap = {
     overview: 'oci-tab-overview',
+    'cost-analysis': 'oci-tab-cost-analysis',
     'boot-volumes': 'oci-tab-boot-volumes',
     monitoring: 'oci-tab-monitoring',
     users: 'oci-tab-users',
@@ -5295,6 +5296,10 @@ function switchOCITab(tab) {
 
   if (currentOCITab === 'overview') {
     loadOCIOverview();
+  } else if (currentOCITab === 'cost-analysis') {
+    if (window.ociCostModule) {
+      window.ociCostModule.loadCostAnalysis();
+    }
   } else if (currentOCITab === 'boot-volumes') {
     loadOCIBootVolumesTab();
   } else if (currentOCITab === 'monitoring') {
@@ -5363,11 +5368,15 @@ function renderOCIOverview(data) {
       </div>
     `;
   } else {
+    const policyLink = data.policyGuide?.consolePolicyUrl
+      ? `<div style="margin-top: 8px;"><a href="${escapeHtml(data.policyGuide.consolePolicyUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--primary); font-weight: 600;">打开 OCI 控制台策略 (Policies) 页面 →</a></div>`
+      : '';
     costCardHTML = `
       <div class="oci-overview-card">
         <span class="stat-label">当月成本 (${escapeHtml(data.periodStart)} ~ ${escapeHtml(data.periodEnd)})</span>
         <strong style="font-size: 15px; color: var(--muted);">${data.costStatus === 'unauthorized' ? '无成本查询权限' : '查询异常'}</strong>
         <div style="margin-top: 6px; font-size: 12px; color: var(--muted);">${escapeHtml(data.costMessage || '')}</div>
+        ${policyLink}
       </div>
     `;
   }

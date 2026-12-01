@@ -4776,6 +4776,267 @@ body.light-theme .oci-bv-warning {
   margin-bottom: 0;
 }
 
+/* ================= OCI Cost Analysis ================= */
+#oci-tab-cost-analysis .field {
+  margin-bottom: 0;
+}
+
+#oci-tab-cost-analysis input[type="date"],
+#oci-tab-cost-analysis input[type="search"],
+#oci-tab-cost-analysis select {
+  background: var(--panel-soft);
+  color: var(--text);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-sm);
+  height: 38px;
+  padding: 0 11px;
+  font-size: 13px;
+  color-scheme: dark;
+}
+
+body.light-theme #oci-tab-cost-analysis input[type="date"],
+body.light-theme #oci-tab-cost-analysis input[type="search"],
+body.light-theme #oci-tab-cost-analysis select {
+  color-scheme: light;
+}
+
+#oci-tab-cost-analysis select option {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.oci-cost-controls {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--panel-border);
+  background: var(--panel-soft);
+}
+
+.oci-cost-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.oci-cost-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.oci-cost-charts-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(260px, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.oci-cost-chart-card,
+.oci-cost-breakdown-card {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--panel-border);
+  background: var(--panel-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.oci-cost-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.oci-cost-card-head h4 {
+  margin: 0;
+  font-size: 14.5px;
+}
+
+.oci-cost-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.oci-cost-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.oci-cost-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.oci-cost-chart {
+  position: relative;
+  width: 100%;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.oci-cost-bars-area {
+  position: relative;
+  height: 205px;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 10px 4px 0;
+  border-bottom: 1px solid var(--panel-border);
+}
+
+.oci-cost-bar-col {
+  flex: 1 1 0;
+  min-width: 4px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  position: relative;
+  cursor: pointer;
+}
+
+.oci-cost-bar-col:hover {
+  background: rgba(59, 130, 246, 0.08);
+  border-radius: 4px 4px 0 0;
+}
+
+.oci-cost-bar-stack {
+  width: min(26px, 85%);
+  display: flex;
+  flex-direction: column-reverse;
+  border-radius: 3px 3px 0 0;
+  overflow: hidden;
+  transition: opacity 0.15s ease;
+}
+
+.oci-cost-bar-seg {
+  width: 100%;
+  min-height: 1px;
+}
+
+.oci-cost-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+.oci-cost-tooltip {
+  position: fixed;
+  z-index: 9999;
+  pointer-events: none;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--panel-border);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  min-width: 180px;
+  max-width: 300px;
+}
+
+.oci-cost-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.oci-cost-bd-row {
+  display: grid;
+  gap: 4px;
+}
+
+.oci-cost-bd-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.oci-cost-bd-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.oci-cost-bd-val {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.oci-cost-bd-track {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.oci-cost-bd-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.oci-cost-table-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.oci-cost-table-toolbar input[type="search"] {
+  width: min(320px, 100%);
+}
+
+.oci-policy-code {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--text);
+}
+
+@media (max-width: 960px) {
+  .oci-cost-charts-wrap {
+    grid-template-columns: 1fr;
+  }
+}
+
 #dns-section .dns-account-editor-pane input:not([type="checkbox"]):not([type="radio"]),
 #dns-section .dns-account-editor-pane select {
   background: var(--panel);

@@ -142,6 +142,7 @@
           <!-- OCI Account Horizontal Tab Bar -->
           <div id="oci-workspace-tabs" class="oci-workspace-tabs" hidden>
             <button class="oci-ws-tab" type="button" data-oci-tab="overview"><i class="bi bi-speedometer2"></i> 概述</button>
+            <button class="oci-ws-tab" type="button" data-oci-tab="cost-analysis"><i class="bi bi-graph-up-arrow"></i> 成本分析</button>
             <button class="oci-ws-tab active" type="button" data-oci-tab="instances"><i class="bi bi-cpu"></i> 实例管理</button>
             <button class="oci-ws-tab" type="button" data-oci-tab="boot-volumes"><i class="bi bi-device-hdd"></i> 启动盘管理</button>
             <button class="oci-ws-tab" type="button" data-oci-tab="monitoring"><i class="bi bi-shield-check"></i> 云监控</button>
@@ -164,6 +165,111 @@
               </div>
               <div id="oci-overview-content" class="oci-overview-content">
                 <div class="empty-state compact">点击刷新读取当前 OCI 账号成本与配额信息。</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- OCI Tab: Cost Analysis -->
+          <div id="oci-tab-cost-analysis" class="oci-tab-pane" hidden>
+            <div class="settings-panel">
+              <div class="panel-heading">
+                <div>
+                  <h3><i class="bi bi-graph-up-arrow"></i> OCI 成本分析 (Cost Analysis)</h3>
+                  <p id="oci-cost-meta">按自定义日期、粒度与分组维度分析 OCI 实际消费、用量与赠金抵扣流水。</p>
+                </div>
+                <div class="dt-monitor-actions">
+                  <button id="oci-cost-export-btn" class="secondary-btn" type="button" disabled><i class="bi bi-download"></i> 导出 CSV</button>
+                  <button id="oci-cost-query-btn" class="primary-btn" type="button" style="width:auto;min-height:34px;padding:0 14px;"><i class="bi bi-search"></i> 查询分析</button>
+                </div>
+              </div>
+
+              <div class="oci-cost-controls">
+                <div class="oci-cost-presets" id="oci-cost-presets">
+                  <button type="button" class="dns-filter-pill" data-cost-preset="7d">近 7 天</button>
+                  <button type="button" class="dns-filter-pill" data-cost-preset="30d">近 30 天</button>
+                  <button type="button" class="dns-filter-pill active" data-cost-preset="mtd">本月至今</button>
+                  <button type="button" class="dns-filter-pill" data-cost-preset="last_month">上月</button>
+                  <button type="button" class="dns-filter-pill" data-cost-preset="6m">近 6 个月</button>
+                </div>
+
+                <div class="oci-cost-filters-grid">
+                  <div class="field">
+                    <span>开始日期</span>
+                    <input id="oci-cost-start" type="date">
+                  </div>
+                  <div class="field">
+                    <span>结束日期</span>
+                    <input id="oci-cost-end" type="date">
+                  </div>
+                  <div class="field">
+                    <span>统计粒度</span>
+                    <select id="oci-cost-granularity">
+                      <option value="DAILY">按日 (DAILY)</option>
+                      <option value="MONTHLY">按月 (MONTHLY)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <span>分组维度</span>
+                    <select id="oci-cost-groupby">
+                      <option value="service">按服务 (Service)</option>
+                      <option value="skuName">按计费项 (SKU)</option>
+                      <option value="region">按区域 (Region)</option>
+                      <option value="compartmentName">按区间 (Compartment)</option>
+                      <option value="resourceId">按资源 ID (Resource)</option>
+                      <option value="none">不分组 (Total)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <span>查询数据类型</span>
+                    <select id="oci-cost-querytype">
+                      <option value="COST">费用金额 (COST)</option>
+                      <option value="ALLCREDIT">赠金抵扣/过期 (ALLCREDIT)</option>
+                      <option value="CREDIT">赠金调整 (CREDIT)</option>
+                      <option value="USAGE">资源用量 (USAGE)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <span>服务过滤 (可选)</span>
+                    <select id="oci-cost-service-filter">
+                      <option value="">全部服务</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 403 / Policy Guide Banner -->
+              <div id="oci-cost-policy-banner" class="az-guide-banner" hidden></div>
+
+              <!-- Error / Status Box -->
+              <div id="oci-cost-error-box" class="empty-state compact" hidden></div>
+
+              <!-- Summary KPIs -->
+              <div id="oci-cost-summary" class="oci-overview-grid" hidden></div>
+
+              <!-- Visual Trend & Breakdown -->
+              <div id="oci-cost-charts-wrap" class="oci-cost-charts-wrap" hidden>
+                <div class="oci-cost-chart-card">
+                  <div class="oci-cost-card-head">
+                    <h4 id="oci-cost-chart-title">费用趋势图</h4>
+                    <div id="oci-cost-chart-legend" class="oci-cost-legend"></div>
+                  </div>
+                  <div id="oci-cost-chart" class="oci-cost-chart"></div>
+                </div>
+                <div class="oci-cost-breakdown-card">
+                  <div class="oci-cost-card-head">
+                    <h4>分组占比明细</h4>
+                  </div>
+                  <div id="oci-cost-breakdown" class="oci-cost-breakdown"></div>
+                </div>
+              </div>
+
+              <!-- Detailed Table -->
+              <div id="oci-cost-table-section" hidden>
+                <div class="oci-cost-table-toolbar">
+                  <h4 style="margin:0;">计费明细列表 (<span id="oci-cost-row-count">0</span>)</h4>
+                  <input id="oci-cost-table-search" type="search" placeholder="过滤日期 / 分组 / SKU / 资源 OCID...">
+                </div>
+                <div id="oci-cost-table-wrap" class="dns-table-wrap"></div>
               </div>
             </div>
           </div>
@@ -2781,6 +2887,7 @@
   <script src="/public/app.js"></script>
   <script src="/public/js/ip-manage.js"></script>
   <script src="/public/js/azure-gcp-workspace.js"></script>
+  <script src="/public/js/oci-cost.js"></script>
   <script src="/public/js/notify-settings.js"></script>
   <script src="/public/js/dns-console.js"></script>
   <script>

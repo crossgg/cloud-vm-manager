@@ -33,6 +33,7 @@ type OCIOverview struct {
 	TenancyName   string               `json:"tenancyName,omitempty"`
 	CostStatus    string               `json:"costStatus"` // "ok" | "unauthorized" | "error"
 	CostMessage   string               `json:"costMessage,omitempty"`
+	PolicyGuide   *OCICostPolicyGuide  `json:"policyGuide,omitempty"`
 	TotalCost     float64              `json:"totalCost"`
 	Currency      string               `json:"currency"`
 	PeriodStart   string               `json:"periodStart"`
@@ -116,6 +117,7 @@ func (o *OCIService) populateCostOverview(overview *OCIOverview, homeRegion stri
 		if isOCIUnauthorizedErr(msg) {
 			overview.CostStatus = "unauthorized"
 			overview.CostMessage = "当前 API Key 无成本读取权限，请在根区间 Policy 添加：allow group <组名> to read usage-reports in tenancy 及 inspect tenancies in tenancy"
+			overview.PolicyGuide = BuildOCIUsagePolicyGuide(homeRegion, o.Account.Tenancy)
 		} else {
 			overview.CostStatus = "error"
 			overview.CostMessage = "成本查询失败: " + msg
