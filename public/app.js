@@ -237,6 +237,21 @@ function bindActions() {
   document.getElementById('refresh-current-btn').addEventListener('click', refreshVMs);
   document.getElementById('clear-log-btn').addEventListener('click', clearLogs);
   document.getElementById('reload-config-btn').addEventListener('click', reloadConfig);
+  document.querySelectorAll('#settings-workspace-tabs .oci-ws-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.settingsTab || 'accounts';
+      document.querySelectorAll('#settings-workspace-tabs .oci-ws-tab').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      ['accounts', 'auth', 'update'].forEach((name) => {
+        const pane = document.getElementById(`settings-tab-${name}`);
+        if (pane) pane.hidden = name !== tab;
+      });
+      if (tab === 'accounts') loadConfigStatus();
+      if (tab === 'auth') loadAuthSettings();
+      if (tab === 'update') loadUpdateStatus();
+    });
+  });
 
   // Cloud Account Management bindings
   els.addAccountBtn?.addEventListener('click', () => openAccountModal(null));
@@ -748,30 +763,15 @@ function renderVMList(vms) {
     return;
   }
 
-  const groups = groupVMs(vms);
-  els.vmList.innerHTML = Object.entries(groups).map(([groupName, groupVMs]) => `
-    <section class="provider-group">
-      <div class="provider-group-header">
-        <h3>${escapeHtml(groupName)}</h3>
-        <span>${groupVMs.length} 台</span>
-      </div>
-      <div class="provider-vm-grid">
-        ${groupVMs.map(renderVMCard).join('')}
-      </div>
-    </section>
-  `).join('');
-}
+  if (selectedAccount && els.selectedAccount) {
+    els.selectedAccount.textContent = `${selectedAccount.provider} / ${selectedAccount.account} · ${vms.length} 台`;
+  }
 
-function groupVMs(vms) {
-  return vms.reduce((groups, vm) => {
-    const provider = vm.provider || 'azure';
-    const account = vm.accountId || 'default';
-    const group = vm.group || provider;
-    const key = `${group} / ${provider} / ${account}`;
-    groups[key] = groups[key] || [];
-    groups[key].push(vm);
-    return groups;
-  }, {});
+  els.vmList.innerHTML = `
+    <div class="provider-vm-grid">
+      ${vms.map(renderVMCard).join('')}
+    </div>
+  `;
 }
 
 function renderVMCard(vm) {

@@ -55,7 +55,6 @@ var ociKeyQuotas = []quotaWatchSpec{
 	{Service: "compute", Name: "standard-a1-core-count", Label: "ARM 核心数 (A1.Flex OCPU)"},
 	{Service: "compute", Name: "standard-a1-memory-count", Label: "ARM 内存 (A1.Flex GB)"},
 	{Service: "compute", Name: "standard-e4-core-count", Label: "AMD E4 核心数 (OCPU)"},
-	{Service: "block-storage", Name: "total-storage-gb", Label: "块存储/引导卷容量 (GB)"},
 	{Service: "virtual-network", Name: "vcn-count", Label: "VCN 数量"},
 	{Service: "virtual-network", Name: "reserved-public-ip-count", Label: "保留公网 IP 数量"},
 }
@@ -175,7 +174,7 @@ func (o *OCIService) populateLimitsOverview(overview *OCIOverview) {
 		firstAD = stringValue(rawADs[0]["name"])
 	}
 
-	services := []string{"compute", "block-storage", "virtual-network"}
+	services := []string{"compute", "virtual-network"}
 	limitMap := make(map[string]map[string]interface{})
 	var firstErr error
 	for _, svcName := range services {

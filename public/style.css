@@ -5037,6 +5037,69 @@ body.light-theme #oci-tab-cost-analysis select {
   }
 }
 
+/* ================= Settings Workspace Tabs ================= */
+.settings-top-btn,
+.settings-panel-actions .primary-btn,
+.settings-panel-actions .secondary-btn {
+  width: auto !important;
+  min-height: 36px;
+  padding: 0 16px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.settings-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.settings-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.settings-meta-cols {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--panel-border);
+  background: var(--panel-soft);
+}
+
+.settings-subpanel {
+  max-width: 640px;
+}
+
+.settings-subpanel-wide {
+  max-width: 820px;
+}
+
+.settings-submit-btn {
+  width: auto;
+  min-width: 160px;
+  justify-self: start;
+}
+
+.settings-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-update-actions .secondary-btn,
+.settings-update-actions .primary-btn {
+  width: auto;
+  min-height: 38px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
 #dns-section .dns-account-editor-pane input:not([type="checkbox"]):not([type="radio"]),
 #dns-section .dns-account-editor-pane select {
   background: var(--panel);
