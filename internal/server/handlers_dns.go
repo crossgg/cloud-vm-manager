@@ -402,6 +402,9 @@ func deleteDNSBinding(c *gin.Context) {
 }
 
 func maskToken(token string) string {
+	if strings.TrimSpace(token) == "" {
+		return ""
+	}
 	if len(token) <= 8 {
 		return "***"
 	}

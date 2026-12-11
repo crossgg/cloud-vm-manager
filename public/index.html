@@ -1489,7 +1489,7 @@
                   <div id="dns-provider-cards" class="dns-provider-cards">
                     <button type="button" class="dns-provider-card active" data-prov="cloudflare">
                       <span class="dns-provider-card-title">Cloudflare</span>
-                      <span class="dns-provider-card-sub">API Token + Zone ID</span>
+                      <span class="dns-provider-card-sub">API Token (Zone ID 可选)</span>
                     </button>
                     <button type="button" class="dns-provider-card" data-prov="alidns">
                       <span class="dns-provider-card-title">阿里云 DNS</span>
@@ -1542,15 +1542,20 @@
                   <div class="dns-form-section-title">API 认证凭证</div>
 
                   <!-- Cloudflare credentials -->
-                  <div id="dns-cred-cloudflare" class="dns-form-two-col">
-                    <div class="field">
-                      <span>Cloudflare API Token</span>
-                      <input id="dns-acc-cf-token" type="password" placeholder="编辑时不修改可留空">
+                  <div id="dns-cred-cloudflare">
+                    <div class="dns-form-two-col">
+                      <div class="field">
+                        <span>Cloudflare API Token</span>
+                        <input id="dns-acc-cf-token" type="password" placeholder="编辑时不修改可留空">
+                      </div>
+                      <div class="field">
+                        <span>Zone ID (可选)</span>
+                        <input id="dns-acc-cf-zone" type="text" placeholder="留空则按管理域名自动查询">
+                      </div>
                     </div>
-                    <div class="field">
-                      <span>Zone ID</span>
-                      <input id="dns-acc-cf-zone" type="text" placeholder="Cloudflare Zone ID">
-                    </div>
+                    <small id="dns-acc-cf-zone-hint" style="display:block;margin-top:6px;color:var(--muted);font-size:12px;">
+                      留空将按「管理域名列表」自动查询 Zone ID（Token 需具备 <code>Zone:Read</code> 权限）；配置多个域名时将忽略手填的 Zone ID 并按域名自动查询。若仅管理单域名且 Token 只有 <code>DNS:Edit</code> 权限，请同时填写 Zone ID 与管理域名。
+                    </small>
                   </div>
 
                   <!-- Alidns credentials -->

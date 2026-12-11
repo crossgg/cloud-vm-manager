@@ -9,15 +9,18 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/crossgg/cloud-vm-manager/internal/config"
 )
 
 type CloudflareService struct {
-	accounts map[string]config.DNSAccountConfig
-	bindings []config.DNSBinding
-	client   *http.Client
+	accounts  map[string]config.DNSAccountConfig
+	bindings  []config.DNSBinding
+	client    *http.Client
+	zoneMu    sync.RWMutex
+	zoneCache map[string]string
 }
 
 func NewCloudflareService(cfg *config.Config) *CloudflareService {
@@ -52,10 +55,43 @@ func NewCloudflareService(cfg *config.Config) *CloudflareService {
 		bindings = append(bindings, cfg.DNSBindings...)
 	}
 	return &CloudflareService{
-		accounts: accounts,
-		bindings: bindings,
-		client:   &http.Client{Timeout: 20 * time.Second},
+		accounts:  accounts,
+		bindings:  bindings,
+		client:    &http.Client{Timeout: 20 * time.Second},
+		zoneCache: make(map[string]string),
 	}
+}
+
+func (s *CloudflareService) getCachedZoneID(accountName, domain string) (string, bool) {
+	if s == nil {
+		return "", false
+	}
+	key := strings.TrimSpace(accountName) + "\x00" + normalizeRootDomain(domain)
+	s.zoneMu.RLock()
+	defer s.zoneMu.RUnlock()
+	if s.zoneCache == nil {
+		return "", false
+	}
+	id, ok := s.zoneCache[key]
+	return id, ok && id != ""
+}
+
+func (s *CloudflareService) setCachedZoneID(accountName, domain, zoneID string) {
+	if s == nil {
+		return
+	}
+	norm := normalizeRootDomain(domain)
+	zid := strings.TrimSpace(zoneID)
+	if norm == "" || zid == "" {
+		return
+	}
+	key := strings.TrimSpace(accountName) + "\x00" + norm
+	s.zoneMu.Lock()
+	defer s.zoneMu.Unlock()
+	if s.zoneCache == nil {
+		s.zoneCache = make(map[string]string)
+	}
+	s.zoneCache[key] = zid
 }
 
 func (s *CloudflareService) ClientFor(accountName string) (DNSClient, error) {
@@ -68,7 +104,7 @@ func (s *CloudflareService) ClientFor(accountName string) (DNSClient, error) {
 	}
 	switch strings.ToLower(strings.TrimSpace(acc.Provider)) {
 	case "", "cloudflare":
-		return &cloudflareClient{account: acc, client: s.client}, nil
+		return &cloudflareClient{account: acc, client: s.client, service: s}, nil
 	case "alidns":
 		return NewAlidnsClient(acc, s.client), nil
 	case "tencent":
@@ -159,6 +195,127 @@ func (s *CloudflareService) BindingTypes(provider, account, vmID string) (hasA, 
 type cloudflareClient struct {
 	account config.DNSAccountConfig
 	client  *http.Client
+	service *CloudflareService
+}
+
+func (c *cloudflareClient) normalizedDomains() []string {
+	if len(c.account.Domains) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(c.account.Domains))
+	out := make([]string, 0, len(c.account.Domains))
+	for _, d := range c.account.Domains {
+		norm := normalizeRootDomain(d)
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; ok {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	return out
+}
+
+func (c *cloudflareClient) resolveZoneID(domain string) (string, error) {
+	if strings.TrimSpace(c.account.APIToken) == "" {
+		return "", fmt.Errorf("cloudflare api_token is missing")
+	}
+
+	domains := c.normalizedDomains()
+	manualZoneID := strings.TrimSpace(c.account.ZoneID)
+
+	// Only honor manual Zone ID when 0 or 1 domain is configured.
+	// When multiple domains are configured, ignore manual Zone ID and resolve per-domain.
+	if manualZoneID != "" && len(domains) <= 1 {
+		return manualZoneID, nil
+	}
+
+	target := normalizeRootDomain(domain)
+	if len(domains) > 0 {
+		if target == "" {
+			if len(domains) == 1 {
+				target = domains[0]
+			} else {
+				return "", fmt.Errorf("cloudflare domain is required when multiple domains are configured")
+			}
+		} else {
+			root, _, err := matchConfiguredDomain(target, domains)
+			if err != nil {
+				return "", err
+			}
+			target = root
+		}
+	}
+	if target == "" {
+		return "", fmt.Errorf("cloudflare zone_id is missing and domain is empty")
+	}
+
+	if cached, ok := c.service.getCachedZoneID(c.account.Name, target); ok {
+		return cached, nil
+	}
+
+	zoneID, err := c.lookupZoneIDByDomain(target, len(domains) == 0)
+	if err != nil {
+		return "", err
+	}
+	c.service.setCachedZoneID(c.account.Name, target, zoneID)
+	return zoneID, nil
+}
+
+func (c *cloudflareClient) lookupZoneIDByDomain(domain string, walkParents bool) (string, error) {
+	candidates := []string{normalizeRootDomain(domain)}
+	if walkParents {
+		parts := strings.Split(candidates[0], ".")
+		for i := 1; i <= len(parts)-2; i++ {
+			candidates = append(candidates, strings.Join(parts[i:], "."))
+		}
+	}
+
+	for _, cand := range candidates {
+		if cand == "" {
+			continue
+		}
+		var resp struct {
+			Success bool `json:"success"`
+			Errors  []struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"errors"`
+			Result []struct {
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Status string `json:"status"`
+			} `json:"result"`
+		}
+		endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones?name=%s&per_page=20", url.QueryEscape(cand))
+		if err := c.doJSON(http.MethodGet, endpoint, nil, &resp); err != nil {
+			if strings.Contains(err.Error(), "cloudflare api 401") || strings.Contains(err.Error(), "cloudflare api 403") {
+				return "", fmt.Errorf("自动查询域名 %q 的 Zone ID 失败（留空 Zone ID 需要 API Token 具备 Zone:Read 权限，或为单域名手动填写 Zone ID）: %w", cand, err)
+			}
+			return "", err
+		}
+		if !resp.Success {
+			return "", fmt.Errorf("cloudflare zone lookup for %q failed: %v", cand, resp.Errors)
+		}
+		var fallbackID string
+		for _, item := range resp.Result {
+			if !strings.EqualFold(normalizeRootDomain(item.Name), cand) || strings.TrimSpace(item.ID) == "" {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(item.Status), "active") {
+				return strings.TrimSpace(item.ID), nil
+			}
+			if fallbackID == "" {
+				fallbackID = strings.TrimSpace(item.ID)
+			}
+		}
+		if fallbackID != "" {
+			return fallbackID, nil
+		}
+	}
+	return "", fmt.Errorf("未在 Cloudflare 中找到域名 %q 对应的 Zone（请确认域名正确且 API Token 具备 Zone:Read 权限，或手动填写单域名 Zone ID）", domain)
 }
 
 func (c *cloudflareClient) Capabilities() DNSCapabilities {
@@ -172,27 +329,23 @@ func (c *cloudflareClient) Capabilities() DNSCapabilities {
 }
 
 func (c *cloudflareClient) ResolveConfiguredDomains() ([]DNSDomainInfo, error) {
-	if len(c.account.Domains) > 0 {
-		seen := make(map[string]struct{})
-		out := make([]DNSDomainInfo, 0, len(c.account.Domains))
-		for _, d := range c.account.Domains {
-			norm := normalizeRootDomain(d)
-			if norm == "" {
-				continue
+	domains := c.normalizedDomains()
+	manualZoneID := strings.TrimSpace(c.account.ZoneID)
+	if len(domains) > 0 {
+		out := make([]DNSDomainInfo, 0, len(domains))
+		for _, norm := range domains {
+			zid := ""
+			if len(domains) == 1 && manualZoneID != "" {
+				zid = manualZoneID
+			} else if cached, ok := c.service.getCachedZoneID(c.account.Name, norm); ok {
+				zid = cached
 			}
-			if _, ok := seen[norm]; ok {
-				continue
-			}
-			seen[norm] = struct{}{}
-			out = append(out, DNSDomainInfo{Domain: norm, ZoneID: c.account.ZoneID})
+			out = append(out, DNSDomainInfo{Domain: norm, ZoneID: zid})
 		}
-		if len(out) > 0 {
-			return out, nil
-		}
+		return out, nil
 	}
 
-	zoneID := strings.TrimSpace(c.account.ZoneID)
-	if zoneID == "" {
+	if manualZoneID == "" {
 		return nil, nil
 	}
 	// Resolve only the single configured Zone ID; never enumerate all account zones.
@@ -206,7 +359,7 @@ func (c *cloudflareClient) ResolveConfiguredDomains() ([]DNSDomainInfo, error) {
 			Name string `json:"name"`
 		} `json:"result"`
 	}
-	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s", url.PathEscape(zoneID))
+	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/zones/%s", url.PathEscape(manualZoneID))
 	if err := c.doJSON(http.MethodGet, endpoint, nil, &resp); err != nil {
 		return nil, err
 	}
@@ -217,17 +370,18 @@ func (c *cloudflareClient) ResolveConfiguredDomains() ([]DNSDomainInfo, error) {
 	if name == "" {
 		return nil, nil
 	}
-	return []DNSDomainInfo{{Domain: name, ZoneID: zoneID}}, nil
+	c.service.setCachedZoneID(c.account.Name, name, manualZoneID)
+	return []DNSDomainInfo{{Domain: name, ZoneID: manualZoneID}}, nil
 }
 
 func (c *cloudflareClient) ListRecords(domain string) ([]DNSRecord, error) {
-	zoneID := strings.TrimSpace(c.account.ZoneID)
-	if zoneID == "" {
-		return nil, fmt.Errorf("cloudflare zone_id is missing")
-	}
 	root := normalizeRootDomain(domain)
 	if root == "" && len(c.account.Domains) > 0 {
 		root = normalizeRootDomain(c.account.Domains[0])
+	}
+	zoneID, err := c.resolveZoneID(root)
+	if err != nil {
+		return nil, err
 	}
 
 	var out []DNSRecord
@@ -296,11 +450,11 @@ func (c *cloudflareClient) ListRecords(domain string) ([]DNSRecord, error) {
 }
 
 func (c *cloudflareClient) CreateRecord(domain string, rec DNSRecord) (*DNSRecord, error) {
-	zoneID := strings.TrimSpace(c.account.ZoneID)
-	if zoneID == "" {
-		return nil, fmt.Errorf("cloudflare zone_id is missing")
-	}
 	root := normalizeRootDomain(domain)
+	zoneID, err := c.resolveZoneID(root)
+	if err != nil {
+		return nil, err
+	}
 	recType := strings.ToUpper(strings.TrimSpace(rec.Type))
 	fqdn := rrToFQDN(rec.Name, root)
 	if fqdn == "" {
@@ -372,11 +526,14 @@ func (c *cloudflareClient) CreateRecord(domain string, rec DNSRecord) (*DNSRecor
 }
 
 func (c *cloudflareClient) UpdateRecord(domain string, recordID string, rec DNSRecord) (*DNSRecord, error) {
-	zoneID := strings.TrimSpace(c.account.ZoneID)
-	if zoneID == "" || recordID == "" {
-		return nil, fmt.Errorf("cloudflare zone_id and record id are required")
+	if strings.TrimSpace(recordID) == "" {
+		return nil, fmt.Errorf("cloudflare record id is required")
 	}
 	root := normalizeRootDomain(domain)
+	zoneID, err := c.resolveZoneID(root)
+	if err != nil {
+		return nil, err
+	}
 	recType := strings.ToUpper(strings.TrimSpace(rec.Type))
 	fqdn := rrToFQDN(rec.Name, root)
 	if fqdn == "" {
@@ -449,9 +606,12 @@ func (c *cloudflareClient) UpdateRecord(domain string, recordID string, rec DNSR
 }
 
 func (c *cloudflareClient) DeleteRecord(domain string, recordID string) error {
-	zoneID := strings.TrimSpace(c.account.ZoneID)
-	if zoneID == "" || recordID == "" {
-		return fmt.Errorf("cloudflare zone_id and record id are required")
+	if strings.TrimSpace(recordID) == "" {
+		return fmt.Errorf("cloudflare record id is required")
+	}
+	zoneID, err := c.resolveZoneID(normalizeRootDomain(domain))
+	if err != nil {
+		return err
 	}
 	var resp struct {
 		Success bool `json:"success"`
@@ -475,8 +635,7 @@ func (c *cloudflareClient) SetRecordStatus(domain string, recordID string, enabl
 }
 
 func (c *cloudflareClient) UpsertBindingRecord(binding config.DNSBinding, ip string) error {
-	zoneID := strings.TrimSpace(c.account.ZoneID)
-	if strings.TrimSpace(c.account.APIToken) == "" || zoneID == "" {
+	if strings.TrimSpace(c.account.APIToken) == "" {
 		return fmt.Errorf("cloudflare credentials are incomplete")
 	}
 	recType := strings.ToUpper(strings.TrimSpace(binding.Type))
@@ -488,16 +647,23 @@ func (c *cloudflareClient) UpsertBindingRecord(binding config.DNSBinding, ip str
 		ttl = 1
 	}
 
-	fqdn := binding.Domain
+	fqdn := normalizeRootDomain(binding.Domain)
+	resolveTarget := fqdn
 	if len(c.account.Domains) > 0 {
 		root, rr, err := matchConfiguredDomain(binding.Domain, c.account.Domains)
 		if err != nil {
 			return err
 		}
 		fqdn = rrToFQDN(rr, root)
+		resolveTarget = root
 	}
 
-	existingID, err := c.findRecordID(fqdn, recType)
+	zoneID, err := c.resolveZoneID(resolveTarget)
+	if err != nil {
+		return err
+	}
+
+	existingID, err := c.findRecordID(zoneID, fqdn, recType)
 	if err != nil {
 		return err
 	}
@@ -533,10 +699,10 @@ func (c *cloudflareClient) UpsertBindingRecord(binding config.DNSBinding, ip str
 	return nil
 }
 
-func (c *cloudflareClient) findRecordID(name, recType string) (string, error) {
+func (c *cloudflareClient) findRecordID(zoneID, name, recType string) (string, error) {
 	endpoint := fmt.Sprintf(
 		"https://api.cloudflare.com/client/v4/zones/%s/dns_records?type=%s&name=%s",
-		url.PathEscape(c.account.ZoneID),
+		url.PathEscape(zoneID),
 		url.QueryEscape(recType),
 		url.QueryEscape(name),
 	)

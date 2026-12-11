@@ -285,8 +285,11 @@ func convertDNSAccountInput(in dnsAccountInput, prev config.DNSAccountConfig) (c
 		if out.APIToken == "" && strings.EqualFold(prev.Provider, "cloudflare") {
 			out.APIToken = prev.APIToken
 		}
-		if out.ZoneID == "" || out.APIToken == "" {
-			return config.DNSAccountConfig{}, fmt.Errorf("Cloudflare 账号 %q 需要填写 API Token 和 Zone ID", name)
+		if out.APIToken == "" {
+			return config.DNSAccountConfig{}, fmt.Errorf("Cloudflare 账号 %q 需要填写 API Token", name)
+		}
+		if out.ZoneID == "" && len(out.Domains) == 0 {
+			return config.DNSAccountConfig{}, fmt.Errorf("Cloudflare 账号 %q 请至少填写 Zone ID 或管理域名列表（留空 Zone ID 时将按管理域名自动查询，需要 Zone:Read 权限）", name)
 		}
 	case "alidns":
 		out.AccessKeyID = strings.TrimSpace(in.AccessKeyID)

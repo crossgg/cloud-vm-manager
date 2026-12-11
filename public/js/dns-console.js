@@ -975,9 +975,14 @@
             : `<span style="font-size:11.5px;color:var(--muted);">${
                 prov === 'cloudflare' ? '通过 Zone ID 识别' : '未配置域名'
               }</span>`;
+        const domainCount = Array.isArray(acc.domains) ? acc.domains.length : 0;
         const credHint =
           prov === 'cloudflare'
-            ? `Zone: ${acc.zone_id || '-'}`
+            ? domainCount > 1
+              ? `Zone: 按域名自动查询 (${domainCount} 个域名)`
+              : acc.zone_id
+              ? `Zone: ${acc.zone_id}`
+              : 'Zone: 自动查询 (需 Zone:Read)'
             : prov === 'alidns'
             ? `Key: ${acc.access_key_id || '-'}`
             : prov === 'tencent'
@@ -1028,7 +1033,7 @@
     if (domainsHint) {
       domainsHint.textContent =
         prov === 'cloudflare'
-          ? '可选：留空则通过 Zone ID 解析单个域名（不枚举账号下其他域名）'
+          ? '留空 Zone ID 或管理多个域名时必填（多个域名用逗号或换行分隔，不会枚举账号全量域名）；若填了单个 Zone ID 且留空此处，将通过 Zone ID 解析单个域名'
           : '必填：仅管理此处显式填写的根域名（多个域名用逗号或换行分隔，不会枚举账号全部域名）';
     }
 

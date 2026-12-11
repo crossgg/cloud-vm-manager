@@ -135,3 +135,42 @@ func TestDNSAccountsAndVMScopedBindingsAPI(t *testing.T) {
 		t.Fatalf("expected 400 rejecting wildcard binding, got %d: %s", w4.Code, w4.Body.String())
 	}
 }
+
+func TestCloudflareOptionalZoneIDValidation(t *testing.T) {
+	// 1. Empty Zone ID + configured domains -> valid
+	acc, err := convertDNSAccountInput(dnsAccountInput{
+		Name:        "cf-auto",
+		Provider:    "cloudflare",
+		APIToken:    "tok-123",
+		DomainsText: "a.example.com, b.example.org",
+	}, config.DNSAccountConfig{})
+	if err != nil {
+		t.Fatalf("expected valid cloudflare account without zone_id when domains provided, got err=%v", err)
+	}
+	if acc.ZoneID != "" || len(acc.Domains) != 2 {
+		t.Fatalf("unexpected converted account: %+v", acc)
+	}
+
+	// 2. Empty Zone ID + empty domains -> invalid
+	if _, err := convertDNSAccountInput(dnsAccountInput{
+		Name:     "cf-empty",
+		Provider: "cloudflare",
+		APIToken: "tok-123",
+	}, config.DNSAccountConfig{}); err == nil || !strings.Contains(err.Error(), "Zone:Read") {
+		t.Fatalf("expected validation error mentioning Zone:Read when both zone_id and domains are empty, got %v", err)
+	}
+
+	// 3. Manual Zone ID + empty domains -> valid (backward-compatible)
+	acc2, err := convertDNSAccountInput(dnsAccountInput{
+		Name:     "cf-legacy",
+		Provider: "cloudflare",
+		APIToken: "tok-456",
+		ZoneID:   "zone-legacy",
+	}, config.DNSAccountConfig{})
+	if err != nil {
+		t.Fatalf("expected legacy cloudflare account with zone_id only to remain valid, got %v", err)
+	}
+	if acc2.ZoneID != "zone-legacy" || len(acc2.Domains) != 0 {
+		t.Fatalf("unexpected legacy account: %+v", acc2)
+	}
+}

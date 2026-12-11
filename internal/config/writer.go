@@ -329,7 +329,9 @@ func SaveAllDNSConfig(path string, dnsAccounts []DNSAccountConfig, bindings []DN
 			sb.WriteString("remark=" + cf.Remark + "\n")
 		}
 		sb.WriteString("api_token=" + cf.APIToken + "\n")
-		sb.WriteString("zone_id=" + cf.ZoneID + "\n")
+		if cf.ZoneID != "" {
+			sb.WriteString("zone_id=" + cf.ZoneID + "\n")
+		}
 		if len(cf.Domains) > 0 {
 			sb.WriteString("domains=" + strings.Join(cf.Domains, ",") + "\n")
 		}
