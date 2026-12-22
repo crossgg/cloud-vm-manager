@@ -212,6 +212,84 @@ func saveYAMLUpdateConfig(path string, data []byte, update UpdateConfig) error {
 	return writeFileAtomic(path, next, 0600)
 }
 
+func SaveSSHConfig(path string, sshCfg SSHConfig) error {
+	if path == "" {
+		return fmt.Errorf("config path is empty")
+	}
+	if !sshCfg.AllowCustomTargets {
+		sshCfg.AllowPrivateTargets = false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	content := string(data)
+	if strings.Contains(content, "=begin") {
+		return writeFileAtomic(path, []byte(upsertSSHBlock(content, sshCfg)), 0600)
+	}
+	return saveYAMLSSHConfig(path, data, sshCfg)
+}
+
+func upsertSSHBlock(content string, sshCfg SSHConfig) string {
+	block := renderSSHBlock(sshCfg)
+	lines := strings.Split(content, "\n")
+	start, end := -1, -1
+	for i, raw := range lines {
+		line := strings.ToLower(strings.TrimSpace(raw))
+		if line == "ssh=begin" {
+			start = i
+			continue
+		}
+		if start >= 0 && line == "ssh=end" {
+			end = i
+			break
+		}
+	}
+
+	if start >= 0 && end >= start {
+		next := make([]string, 0, len(lines)-(end-start)+strings.Count(block, "\n")+1)
+		next = append(next, lines[:start]...)
+		next = append(next, strings.Split(block, "\n")...)
+		next = append(next, lines[end+1:]...)
+		return strings.Join(next, "\n")
+	}
+
+	trimmed := strings.TrimRight(content, "\r\n")
+	if trimmed == "" {
+		return block + "\n"
+	}
+	return trimmed + "\n\n" + block + "\n"
+}
+
+func renderSSHBlock(sshCfg SSHConfig) string {
+	return strings.Join([]string{
+		"ssh=begin",
+		"[main]",
+		"allow_custom_targets=" + strconv.FormatBool(sshCfg.AllowCustomTargets),
+		"allow_private_targets=" + strconv.FormatBool(sshCfg.AllowPrivateTargets),
+		"ssh=end",
+	}, "\n")
+}
+
+func saveYAMLSSHConfig(path string, data []byte, sshCfg SSHConfig) error {
+	var values map[string]interface{}
+	if err := yaml.Unmarshal(data, &values); err != nil {
+		return err
+	}
+	if values == nil {
+		values = map[string]interface{}{}
+	}
+	values["ssh"] = map[string]interface{}{
+		"allow_custom_targets":  sshCfg.AllowCustomTargets,
+		"allow_private_targets": sshCfg.AllowPrivateTargets,
+	}
+	next, err := yaml.Marshal(values)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, next, 0600)
+}
+
 // SaveDNSConfig writes cloudflare accounts and dns bindings while preserving non-cloudflare DNS accounts on disk.
 func SaveDNSConfig(path string, cloudflareAccounts []CloudflareConfig, bindings []DNSBinding) error {
 	if path == "" {

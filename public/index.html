@@ -30,6 +30,9 @@
         </div>
       </div>
       <div class="topbar-actions">
+        <button id="custom-ssh-open-btn" class="ghost-btn" type="button" title="打开自定义 SSH 终端" style="min-height: 34px; padding: 0 12px;" hidden>
+          <i class="bi bi-terminal"></i> 自定义 SSH
+        </button>
         <button id="theme-toggle" class="ghost-btn" type="button" title="切换主题" style="min-height: 34px; padding: 0 10px;">
           <i id="theme-icon" class="bi bi-moon-stars"></i>
         </button>
@@ -1888,6 +1891,7 @@
           <div id="settings-workspace-tabs" class="oci-workspace-tabs" role="tablist" aria-label="系统设置模块">
             <button class="oci-ws-tab active" type="button" data-settings-tab="accounts"><i class="bi bi-cloud-check"></i> 云账号与配置管理</button>
             <button class="oci-ws-tab" type="button" data-settings-tab="auth"><i class="bi bi-shield-lock"></i> 登录认证</button>
+            <button class="oci-ws-tab" type="button" data-settings-tab="ssh"><i class="bi bi-terminal"></i> SSH 与终端</button>
             <button class="oci-ws-tab" type="button" data-settings-tab="update"><i class="bi bi-arrow-up-circle"></i> 程序更新</button>
           </div>
 
@@ -1966,7 +1970,76 @@
             </form>
           </div>
 
-          <!-- Settings Tab 3: Self Update -->
+          <!-- Settings Tab 3: SSH & Web Terminal -->
+          <div id="settings-tab-ssh" class="settings-tab-pane" hidden>
+            <form id="ssh-settings-form" class="settings-panel settings-subpanel">
+              <div class="panel-heading settings-panel-head">
+                <div>
+                  <h3>WebSSH 与终端安全策略</h3>
+                  <p>三朵云托管 VM 的 SSH 与 OCI 串口默认可用；下方开关用于按需解锁手填任意 IP/域名连接。</p>
+                </div>
+                <div class="settings-panel-actions">
+                  <button id="settings-open-custom-ssh-btn" class="secondary-btn" type="button" hidden><i class="bi bi-terminal"></i> 打开自定义 SSH</button>
+                </div>
+              </div>
+
+              <label class="switch-row">
+                <input id="ssh-allow-custom" type="checkbox">
+                <span>允许自定义 SSH 目标（手填任意公网 IP / 域名）</span>
+              </label>
+
+              <label class="switch-row" id="ssh-allow-private-wrap" style="margin-left: 20px;">
+                <input id="ssh-allow-private" type="checkbox">
+                <span>允许连接内网 / 本机地址（127.0.0.1 / 10.x / 192.168.x，云元数据始终拦截）</span>
+              </label>
+
+              <label class="field" id="ssh-current-password-wrap" hidden>
+                <span>当前登录密码（开启上述任一权限时必填）</span>
+                <input id="ssh-current-password" type="password" autocomplete="current-password" placeholder="输入当前管理员密码以确认放宽 SSH 目标权限">
+              </label>
+
+              <button class="primary-btn settings-submit-btn" type="submit">保存 SSH 安全策略</button>
+              <div id="ssh-settings-message" class="form-message"></div>
+            </form>
+
+            <div class="settings-panel settings-subpanel" style="margin-top: 16px;">
+              <div class="panel-heading">
+                <div>
+                  <h3>服务端加密 SSH 密钥库 (AES-256-GCM)</h3>
+                  <p>集中管理常用命名私钥，可在 OCI / Azure / GCP 或自定义 SSH 终端中直接下拉复用，私钥经独立密钥加密落盘且绝不回传明文。</p>
+                </div>
+              </div>
+              <div id="settings-ssh-keys-list" class="settings-accounts-list" style="margin-bottom: 14px;">
+                <div class="empty-state compact">加载中...</div>
+              </div>
+              <div class="form-grid">
+                <label class="field">
+                  <span>新密钥名称</span>
+                  <input id="settings-ssh-key-name" type="text" placeholder="例如 oci-main-key">
+                </label>
+                <label class="field">
+                  <span>备注 (可选)</span>
+                  <input id="settings-ssh-key-remark" type="text" placeholder="用途说明">
+                </label>
+              </div>
+              <label class="field">
+                <span>私钥口令 (可选)</span>
+                <input id="settings-ssh-key-passphrase" type="password" placeholder="无口令请留空">
+              </label>
+              <label class="field">
+                <span>SSH 私钥内容 (PEM / OpenSSH)</span>
+                <textarea id="settings-ssh-key-private" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+              </label>
+              <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input id="settings-ssh-key-file" type="file" hidden>
+                <button id="settings-ssh-key-upload-btn" class="secondary-btn" type="button">从文件读取私钥</button>
+                <button id="settings-ssh-key-save-btn" class="primary-btn" type="button">加密保存到密钥库</button>
+              </div>
+              <div id="settings-ssh-key-message" class="form-message"></div>
+            </div>
+          </div>
+
+          <!-- Settings Tab 4: Self Update -->
           <div id="settings-tab-update" class="settings-tab-pane" hidden>
             <div class="settings-panel settings-subpanel-wide">
               <div class="panel-heading">

@@ -48,6 +48,23 @@ func SetupRouter(authService *auth.AuthService) *gin.Engine {
 	r.GET("/api/settings/auth", getAuthSettings)
 	r.POST("/api/settings/auth", updateAuthSettings)
 	r.POST("/api/settings/update", updateUpdateSettings)
+	r.GET("/api/settings/ssh", getSSHSettings)
+	r.POST("/api/settings/ssh", updateSSHSettings)
+
+	// Web Terminal, Encrypted SSH Vault & OCI Serial Console
+	r.GET("/api/terminal/bootstrap", getTerminalBootstrap)
+	r.GET("/api/terminal/keys", listTerminalKeys)
+	r.POST("/api/terminal/keys", saveTerminalKey)
+	r.DELETE("/api/terminal/keys/:id", deleteTerminalKey)
+	r.GET("/api/terminal/profiles", listTerminalProfiles)
+	r.POST("/api/terminal/profiles", saveTerminalProfile)
+	r.DELETE("/api/terminal/profiles/:id", deleteTerminalProfile)
+	r.GET("/api/vm/oci/:account/:name/console-history", getOCIConsoleHistory)
+	r.GET("/api/vm/oci/:account/:name/console-connections", listOCIConsoleConnections)
+	r.POST("/api/vm/oci/:account/:name/console-connections", createOCIConsoleConnectionHandler)
+	r.DELETE("/api/vm/oci/:account/:name/console-connections/:connID", deleteOCIConsoleConnectionHandler)
+	r.GET("/api/ws/ssh", handleWebSSH)
+	r.GET("/api/ws/oci-serial", handleOCISerialWS)
 
 	// Notifications & Interactive Telegram Bot
 	r.GET("/api/notify/config", getNotifyConfig)
@@ -243,6 +260,17 @@ func registerPages(r *gin.Engine, a *auth.AuthService) {
 			}
 		}
 		c.File(PublicAssetPath("index.html"))
+	})
+
+	r.GET("/terminal", func(c *gin.Context) {
+		auth.NoStore(c)
+		if a.Enabled() {
+			if _, ok := a.ValidSession(c); !ok {
+				c.Redirect(http.StatusFound, "/login")
+				return
+			}
+		}
+		c.File(PublicAssetPath("terminal.html"))
 	})
 
 	r.GET("/login", func(c *gin.Context) {

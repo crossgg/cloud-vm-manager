@@ -179,6 +179,62 @@ func updateUpdateSettings(c *gin.Context) {
 	})
 }
 
+func getSSHSettings(c *gin.Context) {
+	sshCfg := currentSSHConfig()
+	authCfg := currentAuthConfig()
+	c.JSON(http.StatusOK, gin.H{
+		"allow_custom_targets":  sshCfg.AllowCustomTargets,
+		"allow_private_targets": sshCfg.AllowPrivateTargets,
+		"auth_enabled":          authCfg.Enabled && authCfg.PasswordHash != "",
+	})
+}
+
+func updateSSHSettings(c *gin.Context) {
+	var payload struct {
+		AllowCustomTargets  bool   `json:"allow_custom_targets"`
+		AllowPrivateTargets bool   `json:"allow_private_targets"`
+		CurrentPassword     string `json:"current_password"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式无效: " + err.Error()})
+		return
+	}
+
+	next := config.SSHConfig{
+		AllowCustomTargets:  payload.AllowCustomTargets,
+		AllowPrivateTargets: payload.AllowPrivateTargets,
+	}
+	if !next.AllowCustomTargets {
+		next.AllowPrivateTargets = false
+	}
+
+	prev := currentSSHConfig()
+	authCfg := currentAuthConfig()
+	relaxing := (next.AllowCustomTargets && !prev.AllowCustomTargets) ||
+		(next.AllowPrivateTargets && !prev.AllowPrivateTargets)
+	if relaxing && authCfg.Enabled && authCfg.PasswordHash != "" {
+		if payload.CurrentPassword == "" || bcrypt.CompareHashAndPassword([]byte(authCfg.PasswordHash), []byte(payload.CurrentPassword)) != nil {
+			c.JSON(http.StatusForbidden, gin.H{"error": "开启自定义 SSH 或私网目标权限需要验证当前登录密码"})
+			return
+		}
+	}
+
+	configPath := currentConfigPath()
+	if err := config.SaveSSHConfig(configPath, next); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := ReloadRuntimeConfig(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("saved but reload failed: %v", err)})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"ssh":     next,
+		"message": "SSH 安全设置已保存并生效。",
+	})
+}
+
 func randomSessionSecret() (string, error) {
 	data := make([]byte, 36)
 	if _, err := rand.Read(data); err != nil {

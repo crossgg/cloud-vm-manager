@@ -32,6 +32,7 @@ document.addEventListener('DOMContentLoaded', () => {
   bindActions();
   checkAuth();
   fetchOverview();
+  loadSSHSettings(true);
 });
 
 function cacheElements() {
@@ -195,6 +196,7 @@ function bindNavigation() {
         loadAuthSettings();
         loadConfigStatus();
         loadUpdateStatus();
+        loadSSHSettings();
       }
       if (section === 'overview') {
         fetchOverview();
@@ -243,14 +245,60 @@ function bindActions() {
       document.querySelectorAll('#settings-workspace-tabs .oci-ws-tab').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });
-      ['accounts', 'auth', 'update'].forEach((name) => {
+      ['accounts', 'auth', 'ssh', 'update'].forEach((name) => {
         const pane = document.getElementById(`settings-tab-${name}`);
         if (pane) pane.hidden = name !== tab;
       });
       if (tab === 'accounts') loadConfigStatus();
       if (tab === 'auth') loadAuthSettings();
+      if (tab === 'ssh') {
+        loadSSHSettings();
+        loadSettingsSSHKeys();
+      }
       if (tab === 'update') loadUpdateStatus();
     });
+  });
+
+  // SSH Settings & Key Vault bindings
+  document.getElementById('custom-ssh-open-btn')?.addEventListener('click', () => {
+    window.open('/terminal?mode=custom', '_blank', 'noopener');
+  });
+  document.getElementById('settings-open-custom-ssh-btn')?.addEventListener('click', () => {
+    window.open('/terminal?mode=custom', '_blank', 'noopener');
+  });
+  document.getElementById('ssh-allow-custom')?.addEventListener('change', syncSSHSettingsToggleUI);
+  document.getElementById('ssh-settings-form')?.addEventListener('submit', handleSSHSettingsSubmit);
+  document.getElementById('settings-ssh-key-upload-btn')?.addEventListener('click', () => {
+    document.getElementById('settings-ssh-key-file')?.click();
+  });
+  document.getElementById('settings-ssh-key-file')?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const ta = document.getElementById('settings-ssh-key-private');
+      if (ta) ta.value = String(reader.result || '').trim();
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  });
+  document.getElementById('settings-ssh-key-save-btn')?.addEventListener('click', handleSettingsAddSSHKey);
+  document.getElementById('settings-ssh-keys-list')?.addEventListener('click', async (e) => {
+    const delBtn = e.target.closest('[data-settings-del-ssh-key]');
+    if (!delBtn) return;
+    const id = delBtn.getAttribute('data-settings-del-ssh-key');
+    if (!confirm('确定删除该 SSH 密钥吗？')) return;
+    try {
+      await fetchJSON(`/api/terminal/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      loadSettingsSSHKeys();
+      addLog('已删除 SSH 密钥。', 'success');
+    } catch (err) {
+      const msg = document.getElementById('settings-ssh-key-message');
+      if (msg) {
+        msg.textContent = err.message;
+        msg.className = 'form-message error';
+      }
+    }
   });
 
   // Cloud Account Management bindings
@@ -828,6 +876,8 @@ function renderVMCard(vm) {
         <button class="action-btn start" type="button" data-action="start" ${status === 'VM running' ? 'disabled' : ''}>开机</button>
         <button class="action-btn stop" type="button" data-action="stop" ${status !== 'VM running' ? 'disabled' : ''}>关机</button>
         <button class="action-btn restart" type="button" data-action="restart">重启</button>
+        <button class="action-btn ssh" type="button" data-action="ssh">SSH</button>
+        ${isOCI ? '<button class="action-btn serial" type="button" data-action="serial">串口</button>' : ''}
         ${supportsIPManage
           ? '<button class="action-btn change-ip" type="button" data-action="ip-manage">IP 管理</button>'
           : '<button class="action-btn change-ip" type="button" data-action="change-ip">换 IP</button>'
@@ -863,6 +913,16 @@ async function handleVMAction(button) {
     edit: '编辑'
   };
 
+  if (action === 'ssh' || action === 'serial') {
+    const q = new URLSearchParams({
+      provider: vm.provider,
+      account: vm.accountId || vm.account || '',
+      vm: vm.id || vm.name || '',
+      mode: action
+    });
+    window.open(`/terminal?${q.toString()}`, '_blank', 'noopener');
+    return;
+  }
   if (action === 'dns-bind') {
     if (window.dnsConsoleModule) {
       window.dnsConsoleModule.openVMDNSModal(vm.provider, vm.accountId || vm.account, vm.id || vm.name);
@@ -998,6 +1058,146 @@ async function saveAuthSettings(event) {
     loadConfigStatus();
   } catch (error) {
     showFormMessage(error.message, true);
+  }
+}
+
+function syncSSHSettingsToggleUI() {
+  const customEl = document.getElementById('ssh-allow-custom');
+  const privEl = document.getElementById('ssh-allow-private');
+  const privWrap = document.getElementById('ssh-allow-private-wrap');
+  const enabled = Boolean(customEl?.checked);
+  if (privEl) {
+    privEl.disabled = !enabled;
+    if (!enabled) privEl.checked = false;
+  }
+  if (privWrap) {
+    privWrap.style.opacity = enabled ? '1' : '0.55';
+  }
+}
+
+async function loadSSHSettings(silent = false) {
+  try {
+    const data = await fetchJSON('/api/settings/ssh');
+    const allowCustom = Boolean(data.allow_custom_targets);
+    const allowPrivate = Boolean(data.allow_private_targets);
+    const topBtn = document.getElementById('custom-ssh-open-btn');
+    const setBtn = document.getElementById('settings-open-custom-ssh-btn');
+    if (topBtn) topBtn.hidden = !allowCustom;
+    if (setBtn) setBtn.hidden = !allowCustom;
+
+    const customEl = document.getElementById('ssh-allow-custom');
+    const privEl = document.getElementById('ssh-allow-private');
+    const pwdWrap = document.getElementById('ssh-current-password-wrap');
+    const pwdEl = document.getElementById('ssh-current-password');
+    if (customEl) customEl.checked = allowCustom;
+    if (privEl) privEl.checked = allowPrivate;
+    if (pwdWrap) pwdWrap.hidden = !data.auth_enabled;
+    if (pwdEl) pwdEl.value = '';
+    syncSSHSettingsToggleUI();
+  } catch (error) {
+    if (!silent) {
+      const msg = document.getElementById('ssh-settings-message');
+      if (msg) {
+        msg.textContent = error.message;
+        msg.className = 'form-message error';
+      }
+    }
+  }
+}
+
+async function handleSSHSettingsSubmit(event) {
+  event.preventDefault();
+  const msg = document.getElementById('ssh-settings-message');
+  const allowCustom = Boolean(document.getElementById('ssh-allow-custom')?.checked);
+  const allowPrivate = allowCustom && Boolean(document.getElementById('ssh-allow-private')?.checked);
+  const currentPassword = document.getElementById('ssh-current-password')?.value || '';
+  try {
+    const data = await fetchJSON('/api/settings/ssh', {
+      method: 'POST',
+      body: {
+        allow_custom_targets: allowCustom,
+        allow_private_targets: allowPrivate,
+        current_password: currentPassword
+      }
+    });
+    await loadSSHSettings();
+    if (msg) {
+      msg.textContent = data.message || 'SSH 安全策略已保存并生效。';
+      msg.className = 'form-message success';
+    }
+    addLog('SSH 安全策略已更新。', 'success');
+  } catch (error) {
+    if (msg) {
+      msg.textContent = error.message;
+      msg.className = 'form-message error';
+    }
+  }
+}
+
+async function loadSettingsSSHKeys() {
+  const listEl = document.getElementById('settings-ssh-keys-list');
+  if (!listEl) return;
+  try {
+    const data = await fetchJSON('/api/terminal/keys');
+    const keys = Array.isArray(data.keys) ? data.keys : [];
+    if (!keys.length) {
+      listEl.innerHTML = '<div class="empty-state compact">暂无已保存的命名 SSH 私钥。</div>';
+      return;
+    }
+    listEl.innerHTML = keys
+      .map(
+        (k) => `<div class="settings-account-card">
+        <div class="settings-account-info">
+          <div class="settings-account-title">
+            <strong>${escapeHtml(k.name)}</strong>
+            ${k.has_passphrase ? '<span class="badge" style="margin-left:6px;">带口令</span>' : ''}
+          </div>
+          <div class="settings-account-meta">${escapeHtml(k.fingerprint || k.id)}${k.remark ? ' · ' + escapeHtml(k.remark) : ''}</div>
+        </div>
+        <div class="settings-account-actions">
+          <button class="action-btn oci-ip-btn-danger" type="button" data-settings-del-ssh-key="${escapeHtml(k.id)}">删除</button>
+        </div>
+      </div>`
+      )
+      .join('');
+  } catch (err) {
+    listEl.innerHTML = `<div class="empty-state compact">加载失败: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function handleSettingsAddSSHKey() {
+  const name = document.getElementById('settings-ssh-key-name')?.value?.trim() || '';
+  const remark = document.getElementById('settings-ssh-key-remark')?.value?.trim() || '';
+  const passphrase = document.getElementById('settings-ssh-key-passphrase')?.value || '';
+  const privateKey = document.getElementById('settings-ssh-key-private')?.value?.trim() || '';
+  const msg = document.getElementById('settings-ssh-key-message');
+  if (!name || !privateKey) {
+    if (msg) {
+      msg.textContent = '请填写新密钥名称和私钥内容。';
+      msg.className = 'form-message error';
+    }
+    return;
+  }
+  try {
+    await fetchJSON('/api/terminal/keys', {
+      method: 'POST',
+      body: { name, remark, passphrase, private_key: privateKey }
+    });
+    document.getElementById('settings-ssh-key-name').value = '';
+    document.getElementById('settings-ssh-key-remark').value = '';
+    document.getElementById('settings-ssh-key-passphrase').value = '';
+    document.getElementById('settings-ssh-key-private').value = '';
+    if (msg) {
+      msg.textContent = '密钥已使用 AES-256-GCM 加密保存到服务端密钥库。';
+      msg.className = 'form-message success';
+    }
+    loadSettingsSSHKeys();
+    addLog(`已保存命名 SSH 密钥：${name}`, 'success');
+  } catch (err) {
+    if (msg) {
+      msg.textContent = err.message;
+      msg.className = 'form-message error';
+    }
   }
 }
 

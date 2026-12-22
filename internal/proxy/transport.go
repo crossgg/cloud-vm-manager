@@ -1,7 +1,10 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
+	"crypto/tls"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net"
@@ -40,6 +43,139 @@ func (r *ProxyRouter) HasBinding(provider, account string) bool {
 	}
 	_, ok := r.bindings[config.ProxyBindingKey(provider, account)]
 	return ok
+}
+
+func (r *ProxyRouter) AccountProxyID(provider, account string) string {
+	if r == nil {
+		return ""
+	}
+	b, ok := r.bindings[config.ProxyBindingKey(provider, account)]
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(b.ProxyID)
+}
+
+func (r *ProxyRouter) DialContext(ctx context.Context, network, targetAddr, proxyID string, allowPrivateTarget bool) (net.Conn, error) {
+	if err := validateDialTarget(targetAddr, allowPrivateTarget); err != nil {
+		return nil, err
+	}
+	proxyID = strings.TrimSpace(proxyID)
+	if r == nil || proxyID == "" || strings.EqualFold(proxyID, config.ProxyFallbackNone) || strings.EqualFold(proxyID, config.ProxyFallbackDirect) {
+		return netguard.Dialer(15*time.Second, allowPrivateTarget).DialContext(ctx, network, targetAddr)
+	}
+	p, ok := r.proxies[proxyID]
+	if !ok {
+		return nil, fmt.Errorf("proxy %q not found", proxyID)
+	}
+	return DialThroughProxy(ctx, network, targetAddr, p.URL)
+}
+
+func validateDialTarget(targetAddr string, allowPrivate bool) error {
+	host, _, err := net.SplitHostPort(targetAddr)
+	if err != nil {
+		return fmt.Errorf("invalid target address %q", targetAddr)
+	}
+	host = strings.TrimSpace(strings.Trim(host, "[]"))
+	if host == "" {
+		return fmt.Errorf("empty target host")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return netguard.ValidateIP(ip, allowPrivate)
+	}
+	lower := strings.ToLower(host)
+	if !allowPrivate && (lower == "localhost" || strings.HasSuffix(lower, ".localhost") || lower == "metadata.google.internal") {
+		return fmt.Errorf("blocked local/metadata hostname %q", host)
+	}
+	return nil
+}
+
+func DialThroughProxy(ctx context.Context, network, targetAddr, rawProxyURL string) (net.Conn, error) {
+	normalized, err := config.NormalizeProxyURL(rawProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := url.Parse(normalized)
+	if err != nil {
+		return nil, err
+	}
+	proxyDialer := netguard.Dialer(15*time.Second, netguard.AllowPrivateProxy())
+
+	switch parsed.Scheme {
+	case "socks5", "socks5h":
+		var auth *xproxy.Auth
+		if parsed.User != nil {
+			pw, _ := parsed.User.Password()
+			auth = &xproxy.Auth{User: parsed.User.Username(), Password: pw}
+		}
+		d, err := xproxy.SOCKS5("tcp", parsed.Host, auth, proxyDialer)
+		if err != nil {
+			return nil, fmt.Errorf("create SOCKS5 dialer: %w", err)
+		}
+		if cd, ok := d.(xproxy.ContextDialer); ok {
+			return cd.DialContext(ctx, network, targetAddr)
+		}
+		return d.Dial(network, targetAddr)
+
+	case "http", "https":
+		conn, err := proxyDialer.DialContext(ctx, "tcp", parsed.Host)
+		if err != nil {
+			return nil, fmt.Errorf("dial HTTP proxy %s: %w", parsed.Host, err)
+		}
+		if parsed.Scheme == "https" {
+			tlsConn := tls.Client(conn, &tls.Config{ServerName: parsed.Hostname()})
+			if err := tlsConn.HandshakeContext(ctx); err != nil {
+				_ = conn.Close()
+				return nil, fmt.Errorf("TLS handshake with proxy %s: %w", parsed.Host, err)
+			}
+			conn = tlsConn
+		}
+		if deadline, ok := ctx.Deadline(); ok {
+			_ = conn.SetDeadline(deadline)
+		} else {
+			_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+		}
+		var sb strings.Builder
+		sb.WriteString("CONNECT " + targetAddr + " HTTP/1.1\r\n")
+		sb.WriteString("Host: " + targetAddr + "\r\n")
+		if parsed.User != nil {
+			pw, _ := parsed.User.Password()
+			cred := base64.StdEncoding.EncodeToString([]byte(parsed.User.Username() + ":" + pw))
+			sb.WriteString("Proxy-Authorization: Basic " + cred + "\r\n")
+		}
+		sb.WriteString("\r\n")
+		if _, err := io.WriteString(conn, sb.String()); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("send CONNECT to proxy: %w", err)
+		}
+		br := bufio.NewReader(conn)
+		resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
+		if err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("read proxy CONNECT response: %w", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			_ = conn.Close()
+			return nil, fmt.Errorf("proxy CONNECT rejected: %s", resp.Status)
+		}
+		_ = conn.SetDeadline(time.Time{})
+		if br.Buffered() > 0 {
+			return &bufferedConn{Conn: conn, br: br}, nil
+		}
+		return conn, nil
+	default:
+		return nil, fmt.Errorf("unsupported proxy scheme %q", parsed.Scheme)
+	}
+}
+
+type bufferedConn struct {
+	net.Conn
+	br *bufio.Reader
+}
+
+func (c *bufferedConn) Read(p []byte) (int, error) {
+	return c.br.Read(p)
 }
 
 func (r *ProxyRouter) HTTPClient(provider, account string, timeout time.Duration) (*http.Client, error) {

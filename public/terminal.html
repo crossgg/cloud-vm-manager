@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Web 终端 · 多云 VM 管理面板</title>
+  <link rel="stylesheet" href="/public/vendor/xterm/xterm.css">
+  <link rel="stylesheet" href="/public/terminal.css">
+</head>
+<body>
+  <div class="term-app">
+    <header class="term-topbar">
+      <div class="term-title-group">
+        <span id="term-provider-pill" class="provider-pill">SSH</span>
+        <div>
+          <div id="term-title" class="term-title">Web 终端</div>
+          <div id="term-subtitle" class="term-subtitle">加载中...</div>
+        </div>
+      </div>
+
+      <div id="term-mode-tabs" class="mode-tabs" hidden>
+        <button type="button" class="mode-tab active" data-mode="ssh">WebSSH</button>
+        <button type="button" class="mode-tab" data-mode="serial" id="tab-oci-serial" hidden>OCI 串口</button>
+        <button type="button" class="mode-tab" data-mode="history" id="tab-oci-history" hidden>启动日志</button>
+      </div>
+
+      <div class="topbar-controls">
+        <span id="term-status-pill" class="status-pill">
+          <span class="status-dot"></span>
+          <span id="term-status-text">未连接</span>
+        </span>
+        <button id="toggle-panel-btn" class="btn" type="button" title="展开/收起连接面板">连接配置</button>
+        <button id="open-vault-btn" class="btn" type="button">密钥库</button>
+        <button id="oci-conns-btn" class="btn" type="button" hidden>串口连接管理</button>
+        <button id="oci-reset-btn" class="btn btn-warn" type="button" hidden title="重启实例以观察开机输出或进入 GRUB">重启实例</button>
+        <button id="font-dec-btn" class="btn" type="button" title="减小字体">A-</button>
+        <button id="font-inc-btn" class="btn" type="button" title="增大字体">A+</button>
+        <button id="disconnect-btn" class="btn btn-danger" type="button" disabled>断开</button>
+      </div>
+    </header>
+
+    <!-- WebSSH Config Panel -->
+    <section id="ssh-config-panel" class="config-drawer">
+      <div id="custom-disabled-banner" class="hint-bar error" hidden>
+        当前未开启「自定义 SSH 主机」功能。请前往主面板「系统设置 -> SSH 与终端」手动开启后再使用手填 IP/域名连接。
+      </div>
+
+      <div id="custom-host-bar" class="config-grid" style="margin-bottom: 10px;" hidden>
+        <div class="field">
+          <label for="custom-profile-select">已保存的自定义主机</label>
+          <select id="custom-profile-select">
+            <option value="">-- 新建或手填 --</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="custom-label-input">备注名称 (保存时可选)</label>
+          <input id="custom-label-input" type="text" placeholder="例如 家里 NAS / 东京小鸡">
+        </div>
+        <div class="field">
+          <label for="custom-host-input">目标主机 IP 或域名</label>
+          <input id="custom-host-input" type="text" placeholder="例如 1.2.3.4 或 host.example.com">
+        </div>
+        <div class="field" style="flex-direction: row; align-items: end; gap: 6px;">
+          <button id="delete-custom-profile-btn" class="btn btn-danger" type="button" disabled>删除选中主机</button>
+        </div>
+      </div>
+
+      <div class="config-grid">
+        <div id="vm-ip-field" class="field">
+          <label for="ssh-ip-pref">目标 IP</label>
+          <select id="ssh-ip-pref">
+            <option value="auto">自动优先 IPv4</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ssh-port">端口</label>
+          <input id="ssh-port" type="number" min="1" max="65535" value="22">
+        </div>
+        <div class="field">
+          <label for="ssh-username">用户名</label>
+          <input id="ssh-username" type="text" value="root" autocomplete="username">
+        </div>
+        <div class="field">
+          <label for="ssh-auth-type">认证方式</label>
+          <select id="ssh-auth-type">
+            <option value="password">密码认证</option>
+            <option value="saved_key">已保存命名密钥</option>
+            <option value="key">临时粘贴/上传私钥</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ssh-proxy">网络代理</label>
+          <select id="ssh-proxy">
+            <option value="">直连（不走代理）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="ssh-save-mode">凭证保存方式</label>
+          <select id="ssh-save-mode">
+            <option value="none">仅本次连接（不保存）</option>
+            <option value="session">当前标签页临时保存 (关闭清除)</option>
+            <option value="server">服务端加密长期记住 (AES-GCM)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Password input -->
+      <div id="auth-password-row" class="config-grid" style="margin-top: 10px;">
+        <div class="field">
+          <label for="ssh-password">SSH 密码 <span id="saved-password-badge" class="saved-badge" hidden>已加密保存（留空沿用）</span></label>
+          <input id="ssh-password" type="password" placeholder="输入 SSH 密码" autocomplete="current-password">
+        </div>
+      </div>
+
+      <!-- Saved key selector -->
+      <div id="auth-saved-key-row" class="config-grid" style="margin-top: 10px;" hidden>
+        <div class="field">
+          <label for="ssh-saved-key">选择已保存的命名 SSH 私钥</label>
+          <select id="ssh-saved-key">
+            <option value="">-- 请选择密钥 --</option>
+          </select>
+        </div>
+        <div class="field" style="flex-direction: row; align-items: end; gap: 8px;">
+          <button id="quick-add-key-btn" class="btn" type="button">+ 新增/管理密钥</button>
+        </div>
+      </div>
+
+      <!-- Ad-hoc private key input -->
+      <div id="auth-key-row" style="margin-top: 10px;" hidden>
+        <div class="config-grid">
+          <div class="field" style="grid-column: span 2;">
+            <label for="ssh-private-key">私钥内容 (PEM / OpenSSH) <span id="saved-key-badge" class="saved-badge" hidden>已加密保存（留空沿用）</span></label>
+            <textarea id="ssh-private-key" rows="3" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+          </div>
+          <div class="field">
+            <label for="ssh-passphrase">私钥口令 (可选)</label>
+            <input id="ssh-passphrase" type="password" placeholder="无口令请留空">
+            <div style="margin-top: 6px; display: flex; gap: 6px;">
+              <input id="ssh-key-file" type="file" hidden>
+              <button id="ssh-key-upload-btn" class="btn" type="button">从文件读取私钥</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="config-row">
+        <div class="config-actions">
+          <button id="ssh-connect-btn" class="btn btn-primary" type="button">连接 SSH</button>
+          <button id="ssh-save-profile-btn" class="btn" type="button">保存当前配置到服务端</button>
+          <button id="ssh-clear-saved-btn" class="btn btn-danger" type="button" hidden>清除已保存凭证</button>
+        </div>
+        <div id="ssh-config-msg" class="hint-bar" style="margin-top: 0;"></div>
+      </div>
+    </section>
+
+    <!-- OCI Serial Config Panel -->
+    <section id="serial-config-panel" class="config-drawer" hidden>
+      <div class="config-row" style="margin-top: 0;">
+        <div style="display: flex; align-items: end; gap: 10px; flex-wrap: wrap;">
+          <div class="field" style="min-width: 220px;">
+            <label for="serial-proxy">串口连接代理（默认沿用该 OCI 账号代理）</label>
+            <select id="serial-proxy">
+              <option value="">自动沿用账号代理</option>
+              <option value="direct">强制直连</option>
+            </select>
+          </div>
+          <button id="serial-connect-btn" class="btn btn-primary" type="button">连接 OCI 串口控制台</button>
+          <button id="serial-send-enter-btn" class="btn" type="button" disabled title="唤醒无回显的串口终端">发送回车</button>
+          <button id="serial-manage-conns-btn" class="btn" type="button">管理已有串口连接 / 本地命令</button>
+        </div>
+      </div>
+      <div id="serial-hint" class="hint-bar">
+        连接时后端会在内存中生成一次性 RSA-2048 密钥、向 OCI 创建临时串口连接并完成两跳 SSH 接入，断开后自动删除临时连接。若需进入 GRUB 救砖，连接成功后点击右上角「重启实例」即可实时观察开机画面并按键干预。
+      </div>
+    </section>
+
+    <!-- Main Terminal / History Area -->
+    <main class="term-main">
+      <div id="xterm-stage" class="xterm-stage"></div>
+
+      <div id="history-stage" class="history-stage" hidden>
+        <div class="history-toolbar">
+          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button id="history-refresh-btn" class="btn btn-primary" type="button">拉取最新启动日志</button>
+            <button id="history-copy-btn" class="btn" type="button" disabled>复制全部</button>
+            <button id="history-download-btn" class="btn" type="button" disabled>下载 .log</button>
+            <input id="history-filter-input" type="text" placeholder="过滤关键字..." style="padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--panel); color: var(--text); min-width: 200px;">
+          </div>
+          <span id="history-meta" class="term-subtitle">点击「拉取最新启动日志」从 OCI 捕获当前实例串口输出快照</span>
+        </div>
+        <pre id="history-pre" class="history-pre">尚未拉取启动日志。</pre>
+      </div>
+    </main>
+
+    <footer class="term-footer">
+      <span id="footer-left">就绪</span>
+      <span id="footer-right">WebSocket 心跳保活 25s · 离线 xterm.js</span>
+    </footer>
+  </div>
+
+  <!-- Modal: Named SSH Key Vault -->
+  <div id="vault-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>服务端加密 SSH 密钥库 (AES-256-GCM)</h3>
+        <button id="vault-modal-close" class="btn" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="hint-bar" style="margin-top: 0;">
+          私钥与口令使用独立主密钥以 AES-256-GCM 加密保存在服务端（权限 0600），跨设备可用，绝不以明文返回给浏览器。
+        </div>
+        <div id="vault-keys-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+        <hr style="border: 0; border-top: 1px solid var(--border); width: 100%; margin: 4px 0;">
+        <div style="font-weight: 600;">新增命名密钥</div>
+        <div class="config-grid">
+          <div class="field">
+            <label for="vault-key-name">密钥名称</label>
+            <input id="vault-key-name" type="text" placeholder="例如 常用运维私钥 / oci-ed25519">
+          </div>
+          <div class="field">
+            <label for="vault-key-remark">备注 (可选)</label>
+            <input id="vault-key-remark" type="text" placeholder="用途说明">
+          </div>
+          <div class="field">
+            <label for="vault-key-passphrase">私钥口令 (可选)</label>
+            <input id="vault-key-passphrase" type="password" placeholder="有加密口令时填写">
+          </div>
+        </div>
+        <div class="field">
+          <label for="vault-key-private">SSH 私钥内容</label>
+          <textarea id="vault-key-private" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+        </div>
+        <div class="config-actions">
+          <input id="vault-key-file" type="file" hidden>
+          <button id="vault-key-upload-btn" class="btn" type="button">从文件导入</button>
+          <button id="vault-key-save-btn" class="btn btn-primary" type="button">加密保存到密钥库</button>
+          <span id="vault-modal-msg" class="hint-bar" style="margin-top: 0;"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: OCI Console Connections Management -->
+  <div id="oci-conns-modal" class="modal-backdrop" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>OCI 实例串口连接管理</h3>
+        <button id="oci-conns-close" class="btn" type="button">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="hint-bar" style="margin-top: 0;">
+          OCI 每台实例同时仅允许有限个串口连接。若异常断网导致旧连接残留，可在此手动清理；也可手动创建一个持久串口连接并复制本地 SSH 命令应急。
+        </div>
+        <div class="config-actions">
+          <button id="oci-conns-refresh-btn" class="btn" type="button">刷新列表</button>
+          <button id="oci-conns-create-btn" class="btn btn-primary" type="button">创建并生成本地串口命令</button>
+          <span id="oci-conns-msg" class="hint-bar" style="margin-top: 0;"></span>
+        </div>
+        <div id="oci-conns-manual-result" hidden></div>
+        <div id="oci-conns-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/public/vendor/xterm/xterm.js"></script>
+  <script src="/public/vendor/xterm/addon-fit.js"></script>
+  <script src="/public/js/terminal.js"></script>
+</body>
+</html>

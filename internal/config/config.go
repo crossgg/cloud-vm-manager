@@ -28,6 +28,12 @@ type Config struct {
 	Notify        NotifyConfig       `yaml:"-"`
 	Auth          AuthConfig         `yaml:"auth"`
 	Update        UpdateConfig       `yaml:"update"`
+	SSH           SSHConfig          `yaml:"ssh"`
+}
+
+type SSHConfig struct {
+	AllowCustomTargets  bool `yaml:"allow_custom_targets" json:"allow_custom_targets"`
+	AllowPrivateTargets bool `yaml:"allow_private_targets" json:"allow_private_targets"`
 }
 
 type UpdateConfig struct {
@@ -215,6 +221,22 @@ func ProxyConfigPath(mainPath string) string {
 		return "config/proxy.conf"
 	}
 	return "proxy.conf"
+}
+
+func SSHVaultPath(mainPath string) string {
+	dir := ""
+	if idx := strings.LastIndexAny(mainPath, "/\\"); idx >= 0 {
+		dir = mainPath[:idx+1]
+	}
+	return dir + "ssh_vault.json"
+}
+
+func SSHVaultKeyPath(mainPath string) string {
+	dir := ""
+	if idx := strings.LastIndexAny(mainPath, "/\\"); idx >= 0 {
+		dir = mainPath[:idx+1]
+	}
+	return dir + ".ssh_vault.key"
 }
 
 func LoadConfig() (*Config, error) {
@@ -473,6 +495,7 @@ func parseBlockConfig(content string) (*Config, error) {
 		"dns":        {},
 		"auth":       {},
 		"update":     {},
+		"ssh":        {},
 	}
 
 	currentProvider := ""
@@ -638,6 +661,15 @@ func parseBlockConfig(content string) (*Config, error) {
 	if values, ok := sections["update"]["main"]; ok {
 		cfg.Update = UpdateConfig{
 			DownloadProxy: values["download_proxy"],
+		}
+	}
+	if values, ok := sections["ssh"]["main"]; ok {
+		cfg.SSH = SSHConfig{
+			AllowCustomTargets:  boolValue(values["allow_custom_targets"]),
+			AllowPrivateTargets: boolValue(values["allow_private_targets"]),
+		}
+		if !cfg.SSH.AllowCustomTargets {
+			cfg.SSH.AllowPrivateTargets = false
 		}
 	}
 

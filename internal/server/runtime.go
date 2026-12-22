@@ -30,6 +30,7 @@ type RuntimeState struct {
 	cloudServices   map[string]provider.CloudService
 	cloudAccounts   []gin.H
 	cloudflare      *dns.CloudflareService
+	proxyRouter     *proxy.ProxyRouter
 	auth            *auth.AuthService
 	lastReloadError string
 }
@@ -48,6 +49,7 @@ func InitRuntime(cfg *config.Config, path string, authSvc *auth.AuthService) err
 	runtimeState.cloudServices = next.cloudServices
 	runtimeState.cloudAccounts = next.cloudAccounts
 	runtimeState.cloudflare = next.cloudflare
+	runtimeState.proxyRouter = next.proxyRouter
 	runtimeState.auth = authSvc
 	runtimeState.lastReloadError = ""
 	runtimeState.mu.Unlock()
@@ -87,6 +89,7 @@ func ReloadRuntimeConfig() error {
 	runtimeState.cloudServices = next.cloudServices
 	runtimeState.cloudAccounts = next.cloudAccounts
 	runtimeState.cloudflare = next.cloudflare
+	runtimeState.proxyRouter = next.proxyRouter
 	runtimeState.lastReloadError = ""
 	runtimeState.mu.Unlock()
 
@@ -118,6 +121,26 @@ func currentAuthConfig() config.AuthConfig {
 		return config.AuthConfig{}
 	}
 	return runtimeState.cfg.Auth
+}
+
+func currentSSHConfig() config.SSHConfig {
+	runtimeState.mu.RLock()
+	defer runtimeState.mu.RUnlock()
+	if runtimeState.cfg == nil {
+		return config.SSHConfig{}
+	}
+	return runtimeState.cfg.SSH
+}
+
+func currentProxyRouter() *proxy.ProxyRouter {
+	runtimeState.mu.RLock()
+	defer runtimeState.mu.RUnlock()
+	return runtimeState.proxyRouter
+}
+
+func currentSSHVaultPaths() (string, string) {
+	cfgPath := currentConfigPath()
+	return config.SSHVaultPath(cfgPath), config.SSHVaultKeyPath(cfgPath)
 }
 
 func currentAuthService() *auth.AuthService {
@@ -181,6 +204,7 @@ type cloudRuntime struct {
 	cloudServices map[string]provider.CloudService
 	cloudAccounts []gin.H
 	cloudflare    *dns.CloudflareService
+	proxyRouter   *proxy.ProxyRouter
 }
 
 func buildCloudRuntime(cfg *config.Config) (cloudRuntime, error) {
@@ -190,6 +214,7 @@ func buildCloudRuntime(cfg *config.Config) (cloudRuntime, error) {
 		cloudServices: make(map[string]provider.CloudService),
 		cloudAccounts: nil,
 		cloudflare:    dns.NewCloudflareService(cfg),
+		proxyRouter:   proxyRouter,
 	}
 
 	for _, account := range cfg.AzureAccounts {
