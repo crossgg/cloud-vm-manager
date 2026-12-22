@@ -2,9 +2,13 @@
   'use strict';
 
   const params = new URLSearchParams(window.location.search);
+  const initialMode = (params.get('mode') || 'ssh').toLowerCase();
+  const isSerialPage = initialMode === 'serial' || initialMode === 'history';
   const state = {
-    mode: params.get('mode') || 'ssh', // 'ssh' | 'serial' | 'history' | 'custom'
-    isCustom: (params.get('mode') || '').toLowerCase() === 'custom' || !params.get('vm'),
+    isSerialPage,
+    mode: isSerialPage ? initialMode : 'ssh', // Serial page: 'serial'|'history'; SSH page: 'ssh'
+    isCustom: !isSerialPage && (initialMode === 'custom' || !params.get('vm')),
+    initialProfileID: params.get('profile') || '',
     provider: (params.get('provider') || '').toLowerCase(),
     account: params.get('account') || '',
     vmID: params.get('vm') || '',
@@ -173,10 +177,8 @@
   }
 
   function switchMode(nextMode) {
-    if (state.isCustom) {
-      state.mode = 'ssh';
-    } else if (nextMode === 'serial' || nextMode === 'history') {
-      state.mode = state.vm?.supports_serial ? nextMode : 'ssh';
+    if (state.isSerialPage) {
+      state.mode = nextMode === 'history' ? 'history' : 'serial';
     } else {
       state.mode = 'ssh';
     }
@@ -185,16 +187,16 @@
       btn.classList.toggle('active', btn.dataset.mode === state.mode);
     });
 
-    el('ssh-config-panel').hidden = state.mode !== 'ssh';
-    el('serial-config-panel').hidden = state.mode !== 'serial';
-    el('xterm-stage').hidden = state.mode === 'history';
-    el('history-stage').hidden = state.mode !== 'history';
-    el('toggle-panel-btn').hidden = state.mode === 'history';
+    el('ssh-config-panel').hidden = state.isSerialPage;
+    el('serial-config-panel').hidden = !state.isSerialPage || state.mode !== 'serial';
+    el('xterm-stage').hidden = state.isSerialPage && state.mode === 'history';
+    el('history-stage').hidden = !(state.isSerialPage && state.mode === 'history');
+    el('toggle-panel-btn').hidden = state.isSerialPage && state.mode === 'history';
 
-    if (state.mode !== 'history') {
+    if (!(state.isSerialPage && state.mode === 'history')) {
       setTimeout(() => fitTerminal(), 50);
     }
-    if (state.mode === 'history' && !state.lastHistoryCapture && state.provider === 'oci') {
+    if (state.isSerialPage && state.mode === 'history' && !state.lastHistoryCapture && state.provider === 'oci') {
       loadOCIConsoleHistory();
     }
   }
@@ -552,12 +554,14 @@
     state.ws = ws;
 
     ws.onopen = () => {
+      const replaceExisting = el('serial-replace-existing') ? Boolean(el('serial-replace-existing').checked) : true;
       ws.send(
         JSON.stringify({
           type: 'init',
           account: state.account,
           vm: state.vmID,
           proxy_id: el('serial-proxy')?.value || '',
+          replace_existing: replaceExisting,
           cols: state.term?.cols || 120,
           rows: state.term?.rows || 36,
         })
@@ -752,40 +756,85 @@
       const data = await apiRequest(
         `/api/vm/oci/${encodeURIComponent(state.account)}/${encodeURIComponent(state.vmID)}/console-connections`
       );
-      const list = Array.isArray(data.connections) ? data.connections : [];
+      const rawList = Array.isArray(data.connections) ? data.connections : [];
+      const rank = (s) => {
+        const u = String(s || '').toUpperCase();
+        if (u === 'ACTIVE') return 0;
+        if (u === 'CREATING') return 1;
+        if (u === 'DELETING') return 2;
+        return 3;
+      };
+      const list = rawList.slice().sort((a, b) => rank(a.lifecycleState) - rank(b.lifecycleState));
+      state.ociConnections = list;
       if (!list.length) {
-        listEl.innerHTML = '<div class="hint-bar">当前实例没有残留的串口连接。</div>';
+        listEl.innerHTML = '<div class="hint-bar">当前实例没有串口连接记录。</div>';
         return;
       }
       listEl.innerHTML = list
-        .map(
-          (c) => `<div class="list-item">
+        .map((c) => {
+          const st = String(c.lifecycleState || 'UNKNOWN').toUpperCase();
+          const isTerminated = st === 'DELETED' || st === 'FAILED';
+          const isDeleting = st === 'DELETING';
+          return `<div class="list-item" style="${isTerminated ? 'opacity:0.55;' : ''}">
           <div style="min-width:0;flex:1;">
-            <strong>${escapeHTML(c.lifecycleState || 'UNKNOWN')}</strong>
+            <strong>${escapeHTML(st)}</strong>${st === 'ACTIVE' ? ' <span class="saved-badge" style="margin-left:6px;">占用中 (OCI 单实例上限 1 个)</span>' : ''}
             <div class="list-item-meta">${escapeHTML(c.id)}</div>
-            ${c.connectionString ? `<div class="cmd-box">${escapeHTML(c.connectionString)}</div>` : ''}
+            ${!isTerminated && c.connectionString ? `<div class="cmd-box">${escapeHTML(c.connectionString)}</div>` : ''}
           </div>
           <div style="display:flex;flex-direction:column;gap:6px;">
-            ${c.connectionString ? `<button class="btn" type="button" data-copy-cmd="${escapeHTML(c.connectionString)}">复制命令</button>` : ''}
-            <button class="btn btn-danger" type="button" data-del-ociconn="${escapeHTML(c.id)}">删除</button>
+            ${!isTerminated && c.connectionString ? `<button class="btn" type="button" data-copy-cmd="${escapeHTML(c.connectionString)}">复制命令</button>` : ''}
+            ${!isTerminated ? `<button class="btn btn-danger" type="button" data-del-ociconn="${escapeHTML(c.id)}" ${isDeleting ? 'disabled' : ''}>${isDeleting ? '删除中...' : '删除'}</button>` : ''}
           </div>
-        </div>`
-        )
+        </div>`;
+        })
         .join('');
     } catch (err) {
       listEl.innerHTML = `<div class="hint-bar error">加载失败: ${escapeHTML(err.message)}</div>`;
     }
   }
 
-  async function createManualOCIConn() {
+  async function createManualOCIConn(replaceExisting = false) {
     const btn = el('oci-conns-create-btn');
+    const hasActive = (state.ociConnections || []).some((c) => {
+      const s = String(c.lifecycleState || '').toUpperCase();
+      return s === 'ACTIVE' || s === 'CREATING';
+    });
+    if (!replaceExisting && hasActive) {
+      if (!window.confirm('该实例当前已有 ACTIVE/CREATING 串口连接（OCI 每个实例同一时间仅允许 1 个串口连接）。\n\n是否自动先删除旧连接并创建新的本地串口连接？')) {
+        return;
+      }
+      replaceExisting = true;
+    }
+
     btn.disabled = true;
-    setHint('oci-conns-msg', '正在创建串口连接并等待就绪...');
+    setHint('oci-conns-msg', replaceExisting ? '正在清理旧连接并创建新串口连接（约需 5~15 秒）...' : '正在创建串口连接并等待就绪...');
     try {
-      const data = await apiRequest(
+      const resp = await fetch(
         `/api/vm/oci/${encodeURIComponent(state.account)}/${encodeURIComponent(state.vmID)}/console-connections`,
-        { method: 'POST', body: '{}' }
+        {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ replace_existing: replaceExisting }),
+        }
       );
+      if (resp.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
+      const data = await resp.json().catch(() => ({}));
+      if (resp.status === 409 && !replaceExisting) {
+        btn.disabled = false;
+        if (window.confirm(`${data.error || '该实例已存在串口连接。'}\n\n是否立即删除旧连接并重新创建？`)) {
+          return createManualOCIConn(true);
+        }
+        setHint('oci-conns-msg', data.error || '已取消替换。', 'warn');
+        await refreshOCIConns();
+        return;
+      }
+      if (!resp.ok || data.error) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
       const box = el('oci-conns-manual-result');
       const conn = data.connection || {};
       box.hidden = false;
@@ -853,6 +902,7 @@
 
       if (state.isCustom) {
         el('term-provider-pill').textContent = 'CUSTOM SSH';
+        document.title = '自定义 SSH 终端 · 多云 VM 管理面板';
         el('term-title').textContent = '自定义 SSH 终端';
         el('term-subtitle').textContent = state.sshSettings.allow_private_targets
           ? '允许公网与私网/本机目标（云元数据始终拦截）'
@@ -860,24 +910,62 @@
         el('vm-ip-field').hidden = true;
         el('custom-host-bar').hidden = false;
         el('term-mode-tabs').hidden = true;
+        el('open-vault-btn').hidden = false;
+        el('oci-reset-btn').hidden = true;
+        el('oci-conns-btn').hidden = true;
         if (!state.sshSettings.allow_custom_targets) {
           el('custom-disabled-banner').hidden = false;
           el('ssh-connect-btn').disabled = true;
           el('ssh-save-profile-btn').disabled = true;
         }
-        restoreSessionStorageDraft();
+        if (state.initialProfileID) {
+          const matched = state.customProfiles.find((p) => p.id === state.initialProfileID);
+          if (matched) {
+            state.selectedCustomProfileID = matched.id;
+            populateCustomProfilesSelect();
+            applyProfileToForm(matched);
+          }
+        } else {
+          restoreSessionStorageDraft();
+        }
         switchMode('ssh');
+      } else if (state.isSerialPage) {
+        const vm = state.vm;
+        const provPill = el('term-provider-pill');
+        provPill.textContent = 'OCI SERIAL';
+        provPill.className = 'provider-pill oci';
+        const title = vm?.name || state.vmID;
+        document.title = `${title} · OCI 串口控制台`;
+        el('term-title').textContent = `${title} · 串口控制台`;
+        el('term-subtitle').textContent = vm
+          ? `oci/${state.account} · 状态: ${vm.status || '-'} · 实例 ID: ${state.vmID}`
+          : data.vm_error || `oci/${state.account}/${state.vmID}`;
+
+        el('term-mode-tabs').hidden = false;
+        el('open-vault-btn').hidden = true;
+        el('oci-reset-btn').hidden = false;
+        el('oci-conns-btn').hidden = false;
+        if (data.vm_error) {
+          setHint('serial-hint', data.vm_error, 'error');
+        }
+        switchMode(state.mode);
       } else {
         const vm = state.vm;
         const provPill = el('term-provider-pill');
         provPill.textContent = (state.provider || 'VM').toUpperCase();
         provPill.className = `provider-pill ${state.provider}`;
         const title = vm?.name || state.vmID;
-        document.title = `${title} · Web 终端`;
+        document.title = `${title} · WebSSH 终端`;
         el('term-title').textContent = title;
         el('term-subtitle').textContent = vm
           ? `${state.provider}/${state.account} · IPv4: ${vm.ipv4 || '无'} · IPv6: ${vm.ipv6 || '无'}`
           : data.vm_error || `${state.provider}/${state.account}/${state.vmID}`;
+
+        // Pure WebSSH view: never mix OCI serial controls here.
+        el('term-mode-tabs').hidden = true;
+        el('open-vault-btn').hidden = false;
+        el('oci-reset-btn').hidden = true;
+        el('oci-conns-btn').hidden = true;
 
         // Populate VM IP choices
         const ipSel = el('ssh-ip-pref');
@@ -893,14 +981,6 @@
           el('ssh-proxy').value = vm.default_proxy_id;
         }
 
-        if (vm?.supports_serial) {
-          el('term-mode-tabs').hidden = false;
-          el('tab-oci-serial').hidden = false;
-          el('tab-oci-history').hidden = false;
-          el('oci-reset-btn').hidden = false;
-          el('oci-conns-btn').hidden = false;
-        }
-
         if (state.savedProfile) {
           applyProfileToForm(state.savedProfile);
         } else {
@@ -909,7 +989,7 @@
         if (data.vm_error) {
           setHint('ssh-config-msg', data.vm_error, 'error');
         }
-        switchMode(state.mode);
+        switchMode('ssh');
       }
     } catch (err) {
       setHint('ssh-config-msg', '初始化终端失败: ' + err.message, 'error');
@@ -995,7 +1075,7 @@
     el('serial-manage-conns-btn')?.addEventListener('click', openOCIConnsModal);
     el('oci-conns-close')?.addEventListener('click', () => (el('oci-conns-modal').hidden = true));
     el('oci-conns-refresh-btn')?.addEventListener('click', refreshOCIConns);
-    el('oci-conns-create-btn')?.addEventListener('click', createManualOCIConn);
+    el('oci-conns-create-btn')?.addEventListener('click', () => createManualOCIConn(false));
     el('oci-conns-list')?.addEventListener('click', async (e) => {
       const copyBtn = e.target.closest('[data-copy-cmd]');
       if (copyBtn) {
@@ -1007,14 +1087,17 @@
       if (delBtn) {
         const id = delBtn.getAttribute('data-del-ociconn');
         if (!window.confirm('确定删除该 OCI 串口连接吗？')) return;
+        delBtn.disabled = true;
+        setHint('oci-conns-msg', '正在删除并等待 OCI 彻底终止该串口连接...');
         try {
           await apiRequest(
             `/api/vm/oci/${encodeURIComponent(state.account)}/${encodeURIComponent(state.vmID)}/console-connections/${encodeURIComponent(id)}`,
             { method: 'DELETE' }
           );
-          setHint('oci-conns-msg', '已删除串口连接。', 'success');
+          setHint('oci-conns-msg', '旧串口连接已彻底终止，现在可以新建连接。', 'success');
           await refreshOCIConns();
         } catch (err) {
+          delBtn.disabled = false;
           setHint('oci-conns-msg', err.message, 'error');
         }
       }

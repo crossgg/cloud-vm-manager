@@ -2,9 +2,9 @@
 
 ![界面示例](docs/pic/示例.jpg)
 
-轻量级多云虚拟机管理面板，支持 **Azure**、**GCP**、**OCI (Oracle Cloud)** 实例运维、集中式 IPv4/IPv6 与多云 DNS（Cloudflare / 阿里云 DNS / 腾讯云 DNS / DNSPod）联动、多云防火墙与创建/资源清理、代理池、OCI 控制台扩展（账户概览、抢购任务、IAM、启动盘与对象存储），以及**多渠道通知中心**与**可走代理的交互式 Telegram Bot**。
+轻量级多云虚拟机管理面板，支持 **Azure**、**GCP**、**OCI (Oracle Cloud)** 实例运维、**三朵云通用 WebSSH 终端与 OCI 交互式串口控制台 / 启动日志**、集中式 IPv4/IPv6 与多云 DNS（Cloudflare / 阿里云 DNS / 腾讯云 DNS / DNSPod）联动、多云防火墙与创建/资源清理、代理池、OCI 控制台扩展（账户概览、抢购任务、IAM、启动盘与对象存储），以及**多渠道通知中心**与**可走代理的交互式 Telegram Bot**。
 
-> **说明**：云账号、密钥文件上传、代理池、多云 DNS（含原生解析控制台与 `.zone` 导入导出）、通知与 Telegram Bot、登录认证及在线更新现已**全部支持在 WebUI 中可视化配置与热重载**，无需再手写配置文件即可开箱使用。
+> **说明**：首次部署无需手工创建配置文件，启动后在浏览器完成管理员密码初始化（两次输入确认，后续可在后台关闭验证）即可进入面板；云账号、密钥文件上传、SSH 密钥库、代理池、多云 DNS（含 Cloudflare 自动查询 Zone ID、原生解析控制台与 `.zone` 导入导出）、通知与 Telegram Bot 及在线更新现已**全部支持在 WebUI 中可视化配置与热重载**。
 
 ## 文档索引
 
@@ -42,7 +42,7 @@ go run .
 http://localhost:3000
 ```
 
-首次启动后，可直接进入左侧 **「系统设置」→「云账号与配置管理」** 添加云账号并上传密钥文件，或在启动前按 [手动配置文件说明](docs/manual-config.md) 预置 `config/config.conf`。
+首次启动若不存在配置文件，程序会自动生成 `config/config.conf` 并在浏览器引导**设置管理员密码**（默认用户名 `admin`，需输入两次密码且至少 4 个非空字符）；设置完成后可随时在 **「系统设置 → 登录认证」** 中修改或关闭密码验证，也可直接进入 **「系统设置 → 云账号与配置管理」** 添加云账号并上传密钥文件（或按 [手动配置文件说明](docs/manual-config.md) 预置配置）。
 
 ---
 
@@ -54,7 +54,7 @@ http://localhost:3000
 mkdir -p config/keys runtime
 ```
 
-- `./config`：存放配置文件（`config.conf`、`dns.conf`、`proxy.conf`、`notify.conf`）、缓存文件与 `keys/` 密钥文件；手动配置密钥路径时请写容器内路径 `/app/config/keys/xxx.pem`。
+- `./config`：存放配置文件（`config.conf`、`dns.conf`、`proxy.conf`、`notify.conf`）、缓存文件、服务端加密 SSH 密钥库（`ssh_vault.json` 与 `.ssh_vault.key`）及 `keys/` 密钥文件；手动配置密钥路径时请写容器内路径 `/app/config/keys/xxx.pem`。
 - `./runtime`：保存通过 WebUI「系统设置 → 程序更新」下载的新版二进制文件与前端资源，容器重建或重启后仍会自动优先运行该版本。
 
 ### 方式一：Docker Compose（推荐）
@@ -114,6 +114,7 @@ location / {
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
 }
 ```
 

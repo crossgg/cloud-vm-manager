@@ -6,10 +6,12 @@
 
 ```text
 config/
-├── config.conf          # 主配置：云账号（Azure/GCP/OCI）+ 登录认证
+├── config.conf          # 主配置：云账号（Azure/GCP/OCI）、登录认证与 SSH 终端安全策略
 ├── dns.conf             # DNS 配置：多云 DNS 账号（CF/阿里云/腾讯云/DNSPod）+ DNS 绑定（可通过网页管理）
 ├── proxy.conf           # 代理池 + 账号代理绑定（可通过网页管理）
 ├── notify.conf          # 通知中心与交互式 Telegram Bot 配置（可通过网页管理）
+├── ssh_vault.json       # WebSSH 加密凭证与命名私钥库（AES-256-GCM，由网页按需生成）
+├── .ssh_vault.key       # SSH 密钥库独立 32 字节主密钥（权限 0600，迁移时请一并保留）
 └── keys/                # 密钥文件
     ├── gcp01.pem
     └── oci.pem
@@ -17,9 +19,13 @@ config/
 
 Docker 部署时映射 `./config:/app/config`，密钥文件路径使用 `/app/config/keys/xxx.pem`。
 
-## 登录认证
+## 登录认证与首次初始化
 
-认证是可选功能。公网部署时建议开启；内网或本地调试可以关闭。认证配置只写在配置文件里，不需要写进 README。
+新部署首次启动时，若未检测到任何配置文件，程序会自动生成空白的 `config/config.conf`；若配置文件中尚未设置有效的 bcrypt `password_hash`（含空值或旧示例占位符），程序会进入**首次初始化门禁状态**：
+
+- 所有页面（`/`、`/terminal`）均会跳转至 `/login` 引导设置管理员用户名（默认 `admin`）与密码（**至少 4 个非空字符，需两次输入确认**），业务 `/api/*` 接口在完成初始化前全部返回 `401`。
+- 初始化提交后会写入 bcrypt 哈希与随机 `session_secret`，自动开启登录认证并签发会话 Cookie 进入主面板；之后 `/api/setup` 永久返回 `409` 不可被二次覆盖。
+- 如在内网或本地调试需要免登录访问，管理员可在登录后的 **「系统设置 → 登录认证」** 中关闭「开启登录认证」（需验证当前密码）。关闭后原 `password_hash` 会保留在 `config.conf` 中，重启不会再次触发首次初始化，且随时可一键重新开启。
 
 完整示例：
 
@@ -100,6 +106,24 @@ password_hash=生成出来的-bcrypt-哈希
 不要把生成脚本里的明文密码提交到仓库。生成完成后可以删除临时脚本。
 
 也可以在网页右侧的"管理"页面修改登录用户名和密码。网页里输入的是明文新密码，但后端保存到配置文件前会自动生成 bcrypt 哈希，配置文件中仍然只保存 `password_hash`。
+
+## WebSSH 与终端安全策略
+
+面板内置独立标签页 Web 终端（`/terminal`，离线内置 `xterm.js`，无需外网 CDN）：
+
+- **三朵云通用 WebSSH**：通过左侧边栏 **「SSH 终端」** 统一入口按需加载 Azure / GCP / OCI 实例或直连常用已记住主机（新标签页打开纯 WebSSH 终端，自动带入公网 IPv4/IPv6、推荐用户名、可选走代理池节点）。连接凭证默认仅本次有效，也支持当前标签页临时保存（`sessionStorage`）或服务端 AES-256-GCM 加密长期记住（含跨机器复用的命名 SSH 私钥库）。
+- **OCI 交互式串口与启动日志**：在「实例管理」的 **OCI 实例卡片点击「串口」按钮**打开独立的 OCI 串口控制台标签页（不与 SSH 混在一起，支持手动点击连接串口、拉取只读启动日志 Console History、同页「重启实例 (Reset)」进入 GRUB 救砖以及串口连接管理与 409 自动替换清理）。
+- **目标访问边界（`ssh=begin ... ssh=end`）**：默认仅允许连接面板已托管 VM 的公网 IP；如需手填任意 IP/域名，可在左侧 **「SSH 终端 → 安全策略」** 手动开启（已开登录认证时放宽权限需验证当前管理员密码）：
+
+```ini
+ssh=begin
+[main]
+allow_custom_targets=false       # 是否允许在自定义 SSH 终端中手填任意公网 IP / 域名（默认 false）
+allow_private_targets=false      # 仅在 allow_custom_targets=true 时生效，是否允许连接私网/本机地址（云元数据始终拦截）
+ssh=end
+```
+
+> **加密密钥库说明**：勾选服务端长期记住凭证或保存命名私钥时，数据以 AES-256-GCM 加密写入 `config/ssh_vault.json`，主密钥自动生成并存于 `config/.ssh_vault.key`（也可通过环境变量 `SSH_VAULT_KEY` 指定），不受修改面板登录密码轮换 `session_secret` 的影响。
 
 ## 配置重载
 
@@ -255,9 +279,9 @@ DNS 配置独立存放在 `config/dns.conf`，推荐通过网页「DNS 管理 ->
 cloudflare=begin
 [cf01]
 remark=主站 Cloudflare                        # 可选，账号备注
-api_token=your-cloudflare-api-token           # Cloudflare API Token（需 DNS Edit 权限）
-zone_id=your-zone-id                          # Cloudflare Zone ID
-domains=example.com                           # 可选，留空时仅按 zone_id 识别该域名
+api_token=your-cloudflare-api-token           # Cloudflare API Token（DNS:Edit；留空 zone_id 或多域名时还需 Zone:Read）
+zone_id=your-zone-id                          # 可选：单域名可手填以跳过查询；留空或配置多个域名时按 domains 自动查询并缓存
+domains=example.com,example.org               # 与 zone_id 至少填一项；管理多个域名时自动忽略手填 zone_id 并按域名分别路由
 cloudflare=end
 
 # 多云 DNS 统一账号区块（v1.2.2+）

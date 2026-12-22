@@ -29,7 +29,7 @@ func TestNotifyConfigAPIAndMaskRestore(t *testing.T) {
 	if err := os.MkdirAll("config", 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join("config", "config.conf"), []byte("auth=begin\n[main]\nenabled=false\nauth=end\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join("config", "config.conf"), []byte("auth=begin\n[main]\nenabled=false\nusername=admin\npassword_hash="+hashPassword(t, "test-pass")+"\nauth=end\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 

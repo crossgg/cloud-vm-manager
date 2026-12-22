@@ -4,9 +4,10 @@
 
 ## 认证与安全要求
 
-- 当 `auth.enabled=true` 时，除 `/api/auth`、`/api/login`、`/api/logout` 及登录页静态资源外，其余 `/api/*` 接口均需携带有效的 `vm_manager_session` 会话 Cookie 才可访问。
-- 开启认证后，所有非只读方法（`POST` / `PUT` / `PATCH` / `DELETE`）都会校验同源请求头（`Origin` / `Referer` 与 `Host` / `X-Forwarded-Proto`）。通过 Nginx / 宝塔等反向代理部署时，请务必透传 `Host` 与 `X-Forwarded-Proto`。
-- 所有响应均带 `Cache-Control: no-store`，敏感字段（如密码、Cloudflare Token、代理密码）不会在列表接口明文返回。
+- **首次初始化门禁**：当 `config.conf` 中尚未配置有效的 bcrypt `password_hash` 时（`setup_required=true`），除 `/api/auth` 与 `/api/setup` 外的全部 `/api/*` 接口均返回 `401`，需先完成首次管理员密码设置。
+- 当 `auth.enabled=true` 时，除 `/api/auth`、`/api/login`、`/api/logout` 及登录页静态资源外，其余 `/api/*` 接口（含 WebSocket `/api/ws/*`）均需携带有效的 `vm_manager_session` 会话 Cookie 才可访问。
+- 开启认证或待初始化期间，所有非只读方法（`POST` / `PUT` / `PATCH` / `DELETE`）及 WebSocket 握手均会校验同源请求头（`Origin` / `Referer` 与 `Host` / `X-Forwarded-Proto`）。通过 Nginx / 宝塔等反向代理部署时，请务必透传 `Host` 与 `X-Forwarded-Proto`。
+- 所有响应均带 `Cache-Control: no-store`，敏感字段（如密码、SSH 私钥、Cloudflare Token、代理密码）不会在列表接口明文返回。
 
 ---
 
@@ -14,7 +15,8 @@
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/auth` | 查询当前认证开关与登录状态 |
+| GET | `/api/auth` | 查询初始化状态（`setup_required` / `configured`）、认证开关与登录状态 |
+| POST | `/api/setup` | 首次部署初始化管理员用户名与密码（至少 4 个非空字符、二次确认；已初始化后返回 `409`） |
 | POST | `/api/login` | 登录（触发连续失败限速保护） |
 | POST | `/api/logout` | 退出登录并清除会话 Cookie |
 | GET | `/api/overview` | 获取运行概览统计（基于后端持久化缓存） |
@@ -27,7 +29,9 @@
 | POST | `/api/config/reload` | 手动热重载配置文件 |
 | POST | `/api/config/upload-key` | 上传云厂商密钥文件至 `config/keys/` |
 | GET | `/api/settings/auth` | 查询登录认证配置状态 |
-| POST | `/api/settings/auth` | 修改并热重载登录认证配置（自动 bcrypt 加密） |
+| POST | `/api/settings/auth` | 修改并热重载登录认证配置（自动 bcrypt 加密；支持 `confirm_password` 校验；关闭认证时保留原密码哈希） |
+| GET | `/api/settings/ssh` | 查询 WebSSH 目标安全策略（`allow_custom_targets` / `allow_private_targets`） |
+| POST | `/api/settings/ssh` | 更新 WebSSH 目标安全策略（开启认证时放宽权限需校验 `current_password`） |
 | POST | `/api/settings/update` | 保存更新下载加速源 |
 | GET | `/api/update/status` | 检查 GitHub Release 最新版本与更新说明 |
 | POST | `/api/update/apply` | 下载对应平台压缩包、校验并应用更新重启 |
@@ -223,3 +227,22 @@
 | POST | `/api/notify/test-channel` | 测试指定单向通知渠道连通性与推送（支持代理） |
 | POST | `/api/notify/test-bot` | 检测 Telegram Bot 连通性（`getMe`）并按需发送测试消息 |
 | GET | `/api/notify/logs` | 查询最近推送记录与 TG Bot 轮询状态 |
+
+## 12. Web 终端、加密 SSH 密钥库与 OCI 串口控制台
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/terminal` | 独立新标签页 Web 终端页面（支持 WebSSH / OCI 串口 / OCI 启动日志） |
+| GET | `/api/terminal/bootstrap` | 获取终端初始化信息（SSH 策略、命名密钥元数据、自定义主机、代理列表及目标 VM 实时 IP） |
+| GET | `/api/terminal/keys` | 获取服务端加密 SSH 密钥库元数据列表（不含明文私钥与口令） |
+| POST | `/api/terminal/keys` | 校验并以 AES-256-GCM 加密保存命名 SSH 私钥 |
+| DELETE | `/api/terminal/keys/:id` | 删除指定命名 SSH 私钥并清理关联引用 |
+| GET | `/api/terminal/profiles` | 获取已保存的 SSH 连接配置视图（不含明文密码/私钥） |
+| POST | `/api/terminal/profiles` | 加密保存托管 VM 或自定义主机（需开启 `allow_custom_targets`）的连接配置 |
+| DELETE | `/api/terminal/profiles/:id` | 删除指定已保存的 SSH 连接配置 |
+| GET | `/api/vm/oci/:account/:name/console-history` | 捕获并拉取 OCI 实例启动日志（读取后自动清理临时快照） |
+| GET | `/api/vm/oci/:account/:name/console-connections` | 列出 OCI 实例当前存在的串口连接 |
+| POST | `/api/vm/oci/:account/:name/console-connections` | 手动创建 OCI 串口连接（返回官方本地 `ssh -o ProxyCommand=...` 命令与临时私钥） |
+| DELETE | `/api/vm/oci/:account/:name/console-connections/:connID` | 删除指定 OCI 串口连接（用于清理残留连接） |
+| GET (WS) | `/api/ws/ssh` | 通用 WebSSH WebSocket 通道（首帧 JSON 传入连接参数，支持代理与二进制 PTY 流、25s 心跳） |
+| GET (WS) | `/api/ws/oci-serial` | OCI 交互式串口 WebSocket 通道（内存生成临时 RSA-2048 密钥、两跳直连、断开自动清理） |

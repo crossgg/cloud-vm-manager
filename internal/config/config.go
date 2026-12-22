@@ -3,10 +3,12 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
+	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
 
@@ -196,6 +198,17 @@ type AuthConfig struct {
 	CookieSecure  bool   `yaml:"cookie_secure"`
 }
 
+// HasValidPasswordHash reports whether PasswordHash contains a real bcrypt hash
+// (excluding empty values and example placeholders).
+func (a AuthConfig) HasValidPasswordHash() bool {
+	hash := strings.TrimSpace(a.PasswordHash)
+	if len(hash) < 59 {
+		return false
+	}
+	_, err := bcrypt.Cost([]byte(hash))
+	return err == nil
+}
+
 // configSearchPaths returns the list of paths to search for the main config file.
 func ConfigSearchPaths() []string {
 	return []string{
@@ -257,7 +270,17 @@ func LoadConfigWithPath() (*Config, string, error) {
 		}
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("read config: %w", err)
+		if !os.IsNotExist(err) {
+			return nil, "", fmt.Errorf("read config: %w", err)
+		}
+		configPath = "config/config.conf"
+		if createErr := createInitialConfigFile(configPath); createErr != nil {
+			return nil, "", fmt.Errorf("create initial config %s: %w", configPath, createErr)
+		}
+		data, err = os.ReadFile(configPath)
+		if err != nil {
+			return nil, "", fmt.Errorf("read config: %w", err)
+		}
 	}
 
 	var cfg *Config
@@ -461,6 +484,29 @@ func mergeDNSConfig(cfg *Config, content string) error {
 	}
 
 	return nil
+}
+
+func createInitialConfigFile(path string) error {
+	dir := filepath.Dir(path)
+	if dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
+	}
+	initial := strings.Join([]string{
+		"# Auto-generated initial config. Complete administrator password setup in the Web UI.",
+		"auth=begin",
+		"[main]",
+		"enabled=false",
+		"username=admin",
+		"password_hash=",
+		"session_secret=",
+		"session_hours=12",
+		"cookie_secure=false",
+		"auth=end",
+		"",
+	}, "\n")
+	return os.WriteFile(path, []byte(initial), 0600)
 }
 
 func (cfg *Config) normalize() {

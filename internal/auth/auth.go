@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/crossgg/cloud-vm-manager/internal/config"
 	"github.com/gin-gonic/gin"
@@ -173,6 +174,41 @@ func (a *AuthService) Enabled() bool {
 	return cfg.Enabled
 }
 
+func (a *AuthService) Configured() bool {
+	if a == nil {
+		return true
+	}
+	return a.Config().HasValidPasswordHash()
+}
+
+func (a *AuthService) SetupRequired() bool {
+	if a == nil {
+		return false
+	}
+	return !a.Configured()
+}
+
+// ValidatePassword checks that password contains at least 4 non-whitespace characters,
+// no control characters, and stays within bcrypt's 72-byte limit.
+func ValidatePassword(password string) error {
+	if strings.ContainsAny(password, "\r\n\x00") {
+		return fmt.Errorf("密码不能包含换行或控制字符")
+	}
+	if len([]byte(password)) > 72 {
+		return fmt.Errorf("密码长度不能超过 72 字节")
+	}
+	nonSpace := 0
+	for _, r := range password {
+		if !unicode.IsSpace(r) {
+			nonSpace++
+		}
+	}
+	if nonSpace < 4 {
+		return fmt.Errorf("密码至少需要 4 个非空字符")
+	}
+	return nil
+}
+
 func (a *AuthService) Config() config.AuthConfig {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -201,11 +237,15 @@ func (a *AuthService) Middleware() gin.HandlerFunc {
 		if strings.HasPrefix(c.Request.URL.Path, "/api/") {
 			NoStore(c)
 		}
-		if a.Enabled() && isUnsafeMethod(c.Request.Method) && strings.HasPrefix(c.Request.URL.Path, "/api/") {
+		if (a.Enabled() || a.SetupRequired()) && isUnsafeMethod(c.Request.Method) && strings.HasPrefix(c.Request.URL.Path, "/api/") {
 			if !a.sameOriginRequest(c) {
 				c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "invalid request origin"})
 				return
 			}
+		}
+		if a.SetupRequired() && strings.HasPrefix(c.Request.URL.Path, "/api/") && !isSetupEndpoint(c.Request.URL.Path) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "请先完成首次管理员密码设置", "setup_required": true})
+			return
 		}
 		if !a.Enabled() || !strings.HasPrefix(c.Request.URL.Path, "/api/") || isAuthEndpoint(c.Request.URL.Path) {
 			c.Next()
@@ -219,8 +259,12 @@ func (a *AuthService) Middleware() gin.HandlerFunc {
 	}
 }
 
+func isSetupEndpoint(path string) bool {
+	return path == "/api/auth" || path == "/api/setup"
+}
+
 func isAuthEndpoint(path string) bool {
-	return path == "/api/auth" || path == "/api/login" || path == "/api/logout"
+	return path == "/api/auth" || path == "/api/login" || path == "/api/logout" || path == "/api/setup"
 }
 
 func isUnsafeMethod(method string) bool {
@@ -280,16 +324,30 @@ func NoStore(c *gin.Context) {
 
 func (a *AuthService) Status(c *gin.Context) {
 	NoStore(c)
+	cfg := a.Config()
+	configured := a.Configured()
+	setupRequired := !configured
 	user, authenticated := a.ValidSession(c)
+	defaultUser := strings.TrimSpace(cfg.Username)
+	if defaultUser == "" {
+		defaultUser = "admin"
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"enabled":       a.Enabled(),
-		"authenticated": !a.Enabled() || authenticated,
-		"user":          user,
+		"configured":       configured,
+		"setup_required":   setupRequired,
+		"enabled":          a.Enabled(),
+		"authenticated":    !setupRequired && (!a.Enabled() || authenticated),
+		"user":             user,
+		"default_username": defaultUser,
 	})
 }
 
 func (a *AuthService) Login(c *gin.Context) {
 	NoStore(c)
+	if a.SetupRequired() {
+		c.JSON(http.StatusConflict, gin.H{"error": "管理员密码尚未设置，请先完成初始化", "setup_required": true})
+		return
+	}
 	cfg := a.Config()
 	if !cfg.Enabled {
 		c.JSON(http.StatusOK, gin.H{"success": true})
@@ -396,6 +454,9 @@ func (a *AuthService) NewSessionToken(username string) (string, error) {
 
 func (a *AuthService) ValidSession(c *gin.Context) (string, bool) {
 	cfg := a.Config()
+	if !cfg.HasValidPasswordHash() {
+		return "", false
+	}
 	if !cfg.Enabled {
 		return "", true
 	}

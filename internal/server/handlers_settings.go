@@ -6,20 +6,25 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
+	"github.com/crossgg/cloud-vm-manager/internal/auth"
 	"github.com/crossgg/cloud-vm-manager/internal/config"
 	"github.com/crossgg/cloud-vm-manager/internal/updater"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 )
 
+var setupAuthMu sync.Mutex
+
 type authSettingsRequest struct {
-	Enabled         bool   `json:"enabled"`
-	Username        string `json:"username"`
-	Password        string `json:"password"`
-	CurrentPassword string `json:"current_password"`
-	SessionHours    int    `json:"session_hours"`
-	CookieSecure    bool   `json:"cookie_secure"`
+	Enabled         bool    `json:"enabled"`
+	Username        string  `json:"username"`
+	Password        string  `json:"password"`
+	ConfirmPassword *string `json:"confirm_password"`
+	CurrentPassword string  `json:"current_password"`
+	SessionHours    int     `json:"session_hours"`
+	CookieSecure    bool    `json:"cookie_secure"`
 }
 
 func getConfigStatus(c *gin.Context) {
@@ -34,6 +39,98 @@ func reloadConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "status": configStatus()})
 }
 
+func setupInitialAuth(c *gin.Context) {
+	auth.NoStore(c)
+
+	var req struct {
+		Username        string `json:"username"`
+		Password        string `json:"password"`
+		ConfirmPassword string `json:"confirm_password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求格式无效"})
+		return
+	}
+
+	setupAuthMu.Lock()
+	defer setupAuthMu.Unlock()
+
+	authSvc := currentAuthService()
+	current := currentAuthConfig()
+	if (authSvc != nil && !authSvc.SetupRequired()) || current.HasValidPasswordHash() {
+		c.JSON(http.StatusConflict, gin.H{"error": "管理员密码已初始化，请使用登录页面"})
+		return
+	}
+
+	username := strings.TrimSpace(req.Username)
+	if username == "" {
+		username = strings.TrimSpace(current.Username)
+	}
+	if username == "" {
+		username = "admin"
+	}
+	if config.HasUnsafeConfigValue(username) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "用户名包含不支持的字符"})
+		return
+	}
+	if err := auth.ValidatePassword(req.Password); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.Password != req.ConfirmPassword {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "两次输入的密码不一致"})
+		return
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 12)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("hash password failed: %v", err)})
+		return
+	}
+	secret, err := randomSessionSecret()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("generate session secret failed: %v", err)})
+		return
+	}
+
+	sessionHours := current.SessionHours
+	if sessionHours <= 0 {
+		sessionHours = 12
+	}
+	next := config.AuthConfig{
+		Enabled:       true,
+		Username:      username,
+		PasswordHash:  string(hash),
+		SessionSecret: secret,
+		SessionHours:  sessionHours,
+		CookieSecure:  current.CookieSecure,
+	}
+
+	path := currentConfigPath()
+	if err := config.SaveAuthConfig(path, next); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if err := ReloadRuntimeConfig(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("saved but reload failed: %v", err)})
+		return
+	}
+
+	if authSvc := currentAuthService(); authSvc != nil {
+		if err := authSvc.SetSessionCookie(c, next.Username); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success":       true,
+		"configured":    true,
+		"authenticated": true,
+		"user":          next.Username,
+	})
+}
+
 func getAuthSettings(c *gin.Context) {
 	authCfg := currentAuthConfig()
 	c.JSON(http.StatusOK, gin.H{
@@ -41,7 +138,7 @@ func getAuthSettings(c *gin.Context) {
 		"username":       authCfg.Username,
 		"session_hours":  authCfg.SessionHours,
 		"cookie_secure":  authCfg.CookieSecure,
-		"has_password":   authCfg.PasswordHash != "",
+		"has_password":   authCfg.HasValidPasswordHash(),
 		"config_path":    currentConfigPath(),
 		"session_secret": authCfg.SessionSecret != "",
 	})
@@ -65,7 +162,8 @@ func updateAuthSettings(c *gin.Context) {
 	}
 
 	current := currentAuthConfig()
-	requiresCurrentPassword := current.PasswordHash != "" && (req.Password != "" ||
+	hasValidHash := current.HasValidPasswordHash()
+	requiresCurrentPassword := hasValidHash && (req.Password != "" ||
 		(!req.Enabled && current.Enabled) ||
 		username != current.Username ||
 		(!req.CookieSecure && current.CookieSecure))
@@ -94,6 +192,14 @@ func updateAuthSettings(c *gin.Context) {
 	}
 
 	if req.Password != "" {
+		if err := auth.ValidatePassword(req.Password); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if req.ConfirmPassword != nil && *req.ConfirmPassword != req.Password {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "两次输入的新密码不一致"})
+			return
+		}
 		hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), 12)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": fmt.Sprintf("hash password failed: %v", err)})
@@ -107,7 +213,7 @@ func updateAuthSettings(c *gin.Context) {
 		}
 		next.SessionSecret = secret
 	}
-	if next.Enabled && next.PasswordHash == "" {
+	if next.Enabled && !next.HasValidPasswordHash() {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "password is required when enabling auth for the first time"})
 		return
 	}

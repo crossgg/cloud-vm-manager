@@ -9,14 +9,16 @@
 1. **禁止将明文 `3000` 端口直接暴露到公网**：
    - 将容器端口绑定限制在 `127.0.0.1:3000:3000`，仅允许本机反向代理访问，并在云服务器安全组/宿主机防火墙放行 `80`/`443`（关闭 `3000` 外部入站）。
    - 必须通过 **HTTPS（TLS）** 访问面板，避免登录密码、Session Cookie 和云厂商配置在公网上明文传输。
-2. **上线前开启登录认证与 HTTPS Cookie**：
-   - 在放开公网域名访问前，务必启用登录认证（`enabled=true`），设置高强度用户名与密码、至少 32 位随机 `session_secret`，并将 `cookie_secure` 设为 `true`（WebUI 勾选 **HTTPS Cookie**）。
-   - 具体预置方式可参考 [配置说明 - 登录认证](../CONFIGURATION.md#登录认证)。
-   - 提示：已配置密码后，后续修改密码、修改用户名、关闭认证或取消 HTTPS Cookie 时都需要输入**当前密码**验证。
-3. **按部署拓扑配置环境变量**：
+2. **上线前完成管理员密码初始化并开启 HTTPS Cookie**：
+   - 首次启动若未预置有效密码哈希，面板会自动锁定在首次初始化页，强制设置管理员密码（两次输入确认）后才允许进入后台；建议在暴露公网前通过本地或 SSH 端口转发先完成密码设置，并在 HTTPS 访问时勾选 **HTTPS Cookie**（`cookie_secure=true`）。
+   - 提示：已配置密码后，后续修改密码、修改用户名、关闭认证、取消 HTTPS Cookie 或放宽自定义 SSH 目标权限时均需输入**当前密码**验证。
+3. **谨慎开放自定义 SSH 目标**：
+   - 面板默认仅允许 WebSSH 连接已托管 VM 的公网 IP；公网部署不建议开启「允许连接内网 / 本机地址（`allow_private_targets`）」，防止面板被用作内网跳板。
+   - 若使用服务端 AES-256-GCM 加密凭证/密钥库，请保护并备份 `config/.ssh_vault.key`（或通过环境变量 `SSH_VAULT_KEY` 注入主密钥）。
+4. **按部署拓扑配置环境变量**：
    - 建议开启 `BLOCK_PRIVATE_PROXY=true` 与 `DISABLE_SELF_UPDATE=true`。
    - 根据是否经过反代配置 `TRUSTED_PROXIES`（见下文）。
-4. **遵循云账号最小权限原则**：
+5. **遵循云账号最小权限原则**：
    - 为 Azure Service Principal、OCI 用户、GCP Service Account 和 Cloudflare API Token 仅授予必需的资源组/隔间/Zone 权限，避免直接使用全局管理员主密钥。
    - 宿主机上的 `config/` 目录（含 `config.conf`、`dns.conf`、`proxy.conf`、`keys/`）请保持严格权限（仅属主可读写），切勿提交到公开仓库。
 
@@ -30,6 +32,7 @@
 | `BLOCK_PRIVATE_PROXY` | 未设置（允许本地代理） | `true` | 开启后，代理池与更新代理在 DNS 解析后、TCP 建连前会禁止连接回环（`127.0.0.0/8`、`::1`）和私有网段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`fc00::/7`、`100.64.0.0/10`）。**注意**：云元数据与链路本地地址（`169.254.0.0/16`、`fe80::/10`、`fd00:ec2::254`）在所有模式下均永久封禁。 |
 | `TRUSTED_PROXIES` | 回环与常见私网段（`127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7`） | `127.0.0.1/32,::1/128`（本机反代）或 `none`（无反代直连） | 控制程序是否采信反向代理传入的 `X-Forwarded-For`、`X-Real-IP`、`X-Forwarded-Host`、`X-Forwarded-Proto`。若使用本机 Nginx/Caddy，建议收窄为 `127.0.0.1/32,::1/128`（Docker 反代则填反代容器 IP/网段）；若无反代且直接暴露端口，必须设为 `none`，防止攻击者伪造请求头绕过登录失败锁定与同源（CSRF）校验。 |
 | `DISABLE_SELF_UPDATE` | `false` | `true` | 公网生产容器建议开启，禁用面板内「在线热更新」与「恢复镜像版」重启接口，统一通过拉取/重建 Docker 镜像更新。 |
+| `SSH_VAULT_KEY` | 未设置（自动生成 `config/.ssh_vault.key`） | 可选自定义高熵密钥 | 指定 WebSSH 加密密钥库（`config/ssh_vault.json`）的主密钥（SHA-256 派生为 AES-256-GCM 密钥）；未设置时程序会自动在 `config/.ssh_vault.key` 生成独立 32 字节随机密钥。 |
 
 ---
 
@@ -95,6 +98,7 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
+        proxy_read_timeout 3600s;
     }
 }
 ```
@@ -119,6 +123,6 @@ Caddy 会自动签发 TLS 证书并转发 `Host`、`X-Forwarded-For` 与 `X-Forw
 2. **文件权限检查**：宿主机上建议对配置与私钥设置严格权限：
    ```bash
    chmod 700 config config/keys
-   chmod 600 config/*.conf config/keys/*
+   chmod 600 config/*.conf config/ssh_vault.json config/.ssh_vault.key config/keys/* 2>/dev/null || true
    ```
-3. **审计日志与备份**：反向代理开启访问日志并配合 Fail2ban 限制异常扫描；定期备份 `config/` 目录中的配置文件与 `.pem` 私钥（离线加密保存）。
+3. **审计日志与备份**：反向代理开启访问日志并配合 Fail2ban 限制异常扫描；定期备份 `config/` 目录中的配置文件、`.ssh_vault.key` / `ssh_vault.json` 与 `.pem` 私钥（离线加密保存）。

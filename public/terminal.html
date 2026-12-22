@@ -19,9 +19,8 @@
       </div>
 
       <div id="term-mode-tabs" class="mode-tabs" hidden>
-        <button type="button" class="mode-tab active" data-mode="ssh">WebSSH</button>
-        <button type="button" class="mode-tab" data-mode="serial" id="tab-oci-serial" hidden>OCI 串口</button>
-        <button type="button" class="mode-tab" data-mode="history" id="tab-oci-history" hidden>启动日志</button>
+        <button type="button" class="mode-tab active" data-mode="serial" id="tab-oci-serial">OCI 串口</button>
+        <button type="button" class="mode-tab" data-mode="history" id="tab-oci-history">启动日志</button>
       </div>
 
       <div class="topbar-controls">
@@ -42,7 +41,7 @@
     <!-- WebSSH Config Panel -->
     <section id="ssh-config-panel" class="config-drawer">
       <div id="custom-disabled-banner" class="hint-bar error" hidden>
-        当前未开启「自定义 SSH 主机」功能。请前往主面板「系统设置 -> SSH 与终端」手动开启后再使用手填 IP/域名连接。
+        当前未开启「自定义 SSH 主机」功能。请前往主面板左侧「SSH 终端 -> 安全策略」手动开启后再使用手填 IP/域名连接。
       </div>
 
       <div id="custom-host-bar" class="config-grid" style="margin-bottom: 10px;" hidden>
@@ -167,6 +166,10 @@
           <button id="serial-connect-btn" class="btn btn-primary" type="button">连接 OCI 串口控制台</button>
           <button id="serial-send-enter-btn" class="btn" type="button" disabled title="唤醒无回显的串口终端">发送回车</button>
           <button id="serial-manage-conns-btn" class="btn" type="button">管理已有串口连接 / 本地命令</button>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);cursor:pointer;padding-bottom:6px;">
+            <input id="serial-replace-existing" type="checkbox" checked>
+            <span>如存在旧串口连接，自动清理并接管</span>
+          </label>
         </div>
       </div>
       <div id="serial-hint" class="hint-bar">

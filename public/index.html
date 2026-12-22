@@ -30,9 +30,6 @@
         </div>
       </div>
       <div class="topbar-actions">
-        <button id="custom-ssh-open-btn" class="ghost-btn" type="button" title="打开自定义 SSH 终端" style="min-height: 34px; padding: 0 12px;" hidden>
-          <i class="bi bi-terminal"></i> 自定义 SSH
-        </button>
         <button id="theme-toggle" class="ghost-btn" type="button" title="切换主题" style="min-height: 34px; padding: 0 10px;">
           <i id="theme-icon" class="bi bi-moon-stars"></i>
         </button>
@@ -56,6 +53,10 @@
             <span class="nav-toggle" id="instances-toggle-btn"><i class="bi bi-plus-lg"></i></span>
           </a>
           <div class="sub-nav-menu collapsed" id="sidebar-accounts-menu" style="display: none;"></div>
+          <a href="#" class="nav-item" data-section="ssh">
+            <i class="bi bi-terminal"></i>
+            <span>SSH 终端</span>
+          </a>
           <a href="#" class="nav-item" data-section="proxies">
             <i class="bi bi-hdd-network"></i>
             <span>代理池</span>
@@ -1879,6 +1880,139 @@
           </div>
         </section>
 
+        <!-- SSH Terminal Hub Section -->
+        <section id="ssh-section" class="section">
+          <div class="section-title">
+            <div>
+              <h2>SSH 终端</h2>
+              <p>统一连接 Azure / GCP / OCI 托管主机与自定义主机，集中管理服务端加密密钥库与目标安全策略（均在新标签页打开独立终端）。</p>
+            </div>
+            <button id="ssh-hub-refresh-btn" class="secondary-btn" type="button"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+          </div>
+
+          <div id="ssh-workspace-tabs" class="oci-workspace-tabs" role="tablist" aria-label="SSH 终端模块">
+            <button class="oci-ws-tab active" type="button" data-ssh-tab="hosts"><i class="bi bi-pc-display"></i> 连接主机</button>
+            <button class="oci-ws-tab" type="button" data-ssh-tab="keys"><i class="bi bi-key"></i> SSH 密钥库</button>
+            <button class="oci-ws-tab" type="button" data-ssh-tab="security"><i class="bi bi-shield-lock"></i> 安全策略</button>
+          </div>
+
+          <!-- SSH Tab 1: Hosts -->
+          <div id="ssh-tab-hosts" class="settings-tab-pane">
+            <div id="ssh-hub-saved-vms-card" class="settings-panel" style="margin-bottom: 16px;" hidden>
+              <div class="panel-heading">
+                <div>
+                  <h3>常用托管云主机（已加密记住凭证）</h3>
+                  <p>无需先加载云账号列表，点击即可新开 WebSSH 标签页直连。</p>
+                </div>
+              </div>
+              <div id="ssh-hub-saved-vms" class="settings-accounts-list"></div>
+            </div>
+
+            <div class="settings-panel" style="margin-bottom: 16px;">
+              <div class="panel-heading settings-panel-head">
+                <div>
+                  <h3>三朵云托管主机（按需加载）</h3>
+                  <p>选择 Azure / GCP / OCI 云账号加载实例，点击「连接 SSH」在新标签页打开终端。OCI 实例的串口救砖入口位于「实例管理」卡片的「串口」按钮。</p>
+                </div>
+                <div class="settings-panel-actions">
+                  <button id="ssh-hub-vm-reload-btn" class="secondary-btn" type="button" disabled><i class="bi bi-arrow-clockwise"></i> 刷新当前账号</button>
+                </div>
+              </div>
+              <div id="ssh-hub-account-pills" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;"></div>
+              <div id="ssh-hub-vm-list" class="settings-accounts-list">
+                <div class="empty-state compact">请先点击上方云账号，按需加载该账号下的实例列表。</div>
+              </div>
+            </div>
+
+            <div class="settings-panel">
+              <div class="panel-heading settings-panel-head">
+                <div>
+                  <h3>自定义 SSH 主机</h3>
+                  <p>手填任意公网 IP / 域名（可选保存为快捷主机，复用同一套加密密钥库）。</p>
+                </div>
+                <div class="settings-panel-actions">
+                  <button id="ssh-hub-open-custom-btn" class="primary-btn" type="button" hidden><i class="bi bi-plus-lg"></i> 新建自定义 SSH 连接</button>
+                </div>
+              </div>
+              <div id="ssh-hub-custom-disabled" class="empty-state compact">
+                当前默认关闭自定义 SSH 目标（仅限连接已托管 VM）。如需手填任意 IP/域名，请前往
+                <button id="ssh-hub-goto-security-btn" class="ghost-btn" type="button" style="display:inline-flex;padding:2px 8px;min-height:auto;margin-left:4px;">安全策略</button>
+                手动开启。
+              </div>
+              <div id="ssh-hub-custom-list" class="settings-accounts-list"></div>
+            </div>
+          </div>
+
+          <!-- SSH Tab 2: Key Vault -->
+          <div id="ssh-tab-keys" class="settings-tab-pane" hidden>
+            <div class="settings-panel settings-subpanel">
+              <div class="panel-heading">
+                <div>
+                  <h3>服务端加密 SSH 密钥库 (AES-256-GCM)</h3>
+                  <p>集中管理常用命名私钥，可在所有云主机或自定义 SSH 终端中直接下拉复用；私钥经独立密钥加密落盘且绝不回传明文。</p>
+                </div>
+              </div>
+              <div id="ssh-hub-keys-list" class="settings-accounts-list" style="margin-bottom: 14px;">
+                <div class="empty-state compact">加载中...</div>
+              </div>
+              <div class="form-grid">
+                <label class="field">
+                  <span>新密钥名称</span>
+                  <input id="ssh-hub-key-name" type="text" placeholder="例如 oci-main-key">
+                </label>
+                <label class="field">
+                  <span>备注 (可选)</span>
+                  <input id="ssh-hub-key-remark" type="text" placeholder="用途说明">
+                </label>
+              </div>
+              <label class="field">
+                <span>私钥口令 (可选)</span>
+                <input id="ssh-hub-key-passphrase" type="password" placeholder="无口令请留空">
+              </label>
+              <label class="field">
+                <span>SSH 私钥内容 (PEM / OpenSSH)</span>
+                <textarea id="ssh-hub-key-private" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+              </label>
+              <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <input id="ssh-hub-key-file" type="file" hidden>
+                <button id="ssh-hub-key-upload-btn" class="secondary-btn" type="button">从文件读取私钥</button>
+                <button id="ssh-hub-key-save-btn" class="primary-btn" type="button">加密保存到密钥库</button>
+              </div>
+              <div id="ssh-hub-key-message" class="form-message"></div>
+            </div>
+          </div>
+
+          <!-- SSH Tab 3: Security Policy -->
+          <div id="ssh-tab-security" class="settings-tab-pane" hidden>
+            <form id="ssh-settings-form" class="settings-panel settings-subpanel">
+              <div class="panel-heading">
+                <div>
+                  <h3>WebSSH 目标安全策略</h3>
+                  <p>三朵云托管 VM 的 SSH 与 OCI 串口默认可用；下方开关用于按需解锁手填任意 IP/域名连接。</p>
+                </div>
+              </div>
+
+              <label class="switch-row">
+                <input id="ssh-allow-custom" type="checkbox">
+                <span>允许自定义 SSH 目标（手填任意公网 IP / 域名）</span>
+              </label>
+
+              <label class="switch-row" id="ssh-allow-private-wrap" style="margin-left: 20px;">
+                <input id="ssh-allow-private" type="checkbox">
+                <span>允许连接内网 / 本机地址（127.0.0.1 / 10.x / 192.168.x，云元数据始终拦截）</span>
+              </label>
+
+              <label class="field" id="ssh-current-password-wrap" hidden>
+                <span>当前登录密码（开启上述任一权限时必填）</span>
+                <input id="ssh-current-password" type="password" autocomplete="current-password" placeholder="输入当前管理员密码以确认放宽 SSH 目标权限">
+              </label>
+
+              <button class="primary-btn settings-submit-btn" type="submit">保存 SSH 安全策略</button>
+              <div id="ssh-settings-message" class="form-message"></div>
+            </form>
+          </div>
+        </section>
+
         <section id="settings-section" class="section">
           <div class="section-title">
             <div>
@@ -1891,7 +2025,6 @@
           <div id="settings-workspace-tabs" class="oci-workspace-tabs" role="tablist" aria-label="系统设置模块">
             <button class="oci-ws-tab active" type="button" data-settings-tab="accounts"><i class="bi bi-cloud-check"></i> 云账号与配置管理</button>
             <button class="oci-ws-tab" type="button" data-settings-tab="auth"><i class="bi bi-shield-lock"></i> 登录认证</button>
-            <button class="oci-ws-tab" type="button" data-settings-tab="ssh"><i class="bi bi-terminal"></i> SSH 与终端</button>
             <button class="oci-ws-tab" type="button" data-settings-tab="update"><i class="bi bi-arrow-up-circle"></i> 程序更新</button>
           </div>
 
@@ -1930,7 +2063,7 @@
               <div class="panel-heading">
                 <div>
                   <h3>登录认证</h3>
-                  <p>密码明文输入，保存到配置文件前会自动转成 bcrypt 哈希。</p>
+                  <p>密码明文输入（至少 4 个非空字符），保存前自动转成 bcrypt 哈希；关闭登录认证后会保留原密码配置，后续可随时一键重新开启。</p>
                 </div>
               </div>
 
@@ -1951,7 +2084,12 @@
 
               <label class="field">
                 <span>新密码</span>
-                <input id="auth-password" type="password" autocomplete="new-password" placeholder="留空则不修改当前密码">
+                <input id="auth-password" type="password" autocomplete="new-password" placeholder="至少 4 个非空字符，留空则不修改当前密码">
+              </label>
+
+              <label class="field">
+                <span>确认新密码</span>
+                <input id="auth-password-confirm" type="password" autocomplete="new-password" placeholder="修改密码时请再次输入相同新密码">
               </label>
 
               <div class="form-grid">
@@ -1970,76 +2108,7 @@
             </form>
           </div>
 
-          <!-- Settings Tab 3: SSH & Web Terminal -->
-          <div id="settings-tab-ssh" class="settings-tab-pane" hidden>
-            <form id="ssh-settings-form" class="settings-panel settings-subpanel">
-              <div class="panel-heading settings-panel-head">
-                <div>
-                  <h3>WebSSH 与终端安全策略</h3>
-                  <p>三朵云托管 VM 的 SSH 与 OCI 串口默认可用；下方开关用于按需解锁手填任意 IP/域名连接。</p>
-                </div>
-                <div class="settings-panel-actions">
-                  <button id="settings-open-custom-ssh-btn" class="secondary-btn" type="button" hidden><i class="bi bi-terminal"></i> 打开自定义 SSH</button>
-                </div>
-              </div>
-
-              <label class="switch-row">
-                <input id="ssh-allow-custom" type="checkbox">
-                <span>允许自定义 SSH 目标（手填任意公网 IP / 域名）</span>
-              </label>
-
-              <label class="switch-row" id="ssh-allow-private-wrap" style="margin-left: 20px;">
-                <input id="ssh-allow-private" type="checkbox">
-                <span>允许连接内网 / 本机地址（127.0.0.1 / 10.x / 192.168.x，云元数据始终拦截）</span>
-              </label>
-
-              <label class="field" id="ssh-current-password-wrap" hidden>
-                <span>当前登录密码（开启上述任一权限时必填）</span>
-                <input id="ssh-current-password" type="password" autocomplete="current-password" placeholder="输入当前管理员密码以确认放宽 SSH 目标权限">
-              </label>
-
-              <button class="primary-btn settings-submit-btn" type="submit">保存 SSH 安全策略</button>
-              <div id="ssh-settings-message" class="form-message"></div>
-            </form>
-
-            <div class="settings-panel settings-subpanel" style="margin-top: 16px;">
-              <div class="panel-heading">
-                <div>
-                  <h3>服务端加密 SSH 密钥库 (AES-256-GCM)</h3>
-                  <p>集中管理常用命名私钥，可在 OCI / Azure / GCP 或自定义 SSH 终端中直接下拉复用，私钥经独立密钥加密落盘且绝不回传明文。</p>
-                </div>
-              </div>
-              <div id="settings-ssh-keys-list" class="settings-accounts-list" style="margin-bottom: 14px;">
-                <div class="empty-state compact">加载中...</div>
-              </div>
-              <div class="form-grid">
-                <label class="field">
-                  <span>新密钥名称</span>
-                  <input id="settings-ssh-key-name" type="text" placeholder="例如 oci-main-key">
-                </label>
-                <label class="field">
-                  <span>备注 (可选)</span>
-                  <input id="settings-ssh-key-remark" type="text" placeholder="用途说明">
-                </label>
-              </div>
-              <label class="field">
-                <span>私钥口令 (可选)</span>
-                <input id="settings-ssh-key-passphrase" type="password" placeholder="无口令请留空">
-              </label>
-              <label class="field">
-                <span>SSH 私钥内容 (PEM / OpenSSH)</span>
-                <textarea id="settings-ssh-key-private" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
-              </label>
-              <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                <input id="settings-ssh-key-file" type="file" hidden>
-                <button id="settings-ssh-key-upload-btn" class="secondary-btn" type="button">从文件读取私钥</button>
-                <button id="settings-ssh-key-save-btn" class="primary-btn" type="button">加密保存到密钥库</button>
-              </div>
-              <div id="settings-ssh-key-message" class="form-message"></div>
-            </div>
-          </div>
-
-          <!-- Settings Tab 4: Self Update -->
+          <!-- Settings Tab 3: Self Update -->
           <div id="settings-tab-update" class="settings-tab-pane" hidden>
             <div class="settings-panel settings-subpanel-wide">
               <div class="panel-heading">
@@ -2980,6 +3049,7 @@
   <script src="/public/js/oci-cost.js"></script>
   <script src="/public/js/notify-settings.js"></script>
   <script src="/public/js/dns-console.js"></script>
+  <script src="/public/js/ssh-hub.js"></script>
   <script>
     document.addEventListener('DOMContentLoaded', () => {
       const toggleBtn = document.getElementById('theme-toggle');

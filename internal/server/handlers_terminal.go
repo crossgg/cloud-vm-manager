@@ -246,7 +246,7 @@ func saveTerminalProfile(c *gin.Context) {
 		return
 	}
 	if strings.EqualFold(strings.TrimSpace(req.Kind), "custom") && !currentSSHConfig().AllowCustomTargets {
-		c.JSON(http.StatusForbidden, gin.H{"error": "自定义 SSH 主机功能未开启，请先在「系统设置 -> SSH 与终端」中开启"})
+		c.JSON(http.StatusForbidden, gin.H{"error": "自定义 SSH 主机功能未开启，请先在左侧「SSH 终端 -> 安全策略」中开启"})
 		return
 	}
 	saved, err := terminalVault().SaveProfile(req)
@@ -323,7 +323,8 @@ func createOCIConsoleConnectionHandler(c *gin.Context) {
 		return
 	}
 	var req struct {
-		PublicKey string `json:"public_key"`
+		PublicKey       string `json:"public_key"`
+		ReplaceExisting bool   `json:"replace_existing"`
 	}
 	_ = c.ShouldBindJSON(&req)
 
@@ -339,9 +340,14 @@ func createOCIConsoleConnectionHandler(c *gin.Context) {
 		privatePEM = pair.PrivatePEM
 	}
 
-	created, err := ociSvc.CreateConsoleConnection(c.Param("name"), pubKey)
+	created, err := ociSvc.EnsureCreateConsoleConnection(c.Param("name"), pubKey, req.ReplaceExisting, nil)
 	if err != nil {
-		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		status := http.StatusBadGateway
+		conflict := strings.Contains(err.Error(), "已存在串口连接") || strings.Contains(err.Error(), "returned 409")
+		if conflict {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{"error": err.Error(), "conflict": conflict})
 		return
 	}
 	ready, err := ociSvc.WaitConsoleConnectionActive(created.ID, 45*time.Second)
@@ -362,9 +368,16 @@ func deleteOCIConsoleConnectionHandler(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		return
 	}
-	if err := ociSvc.DeleteConsoleConnection(c.Param("connID")); err != nil {
+	connID := c.Param("connID")
+	if err := ociSvc.DeleteConsoleConnection(connID); err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		return
+	}
+	if strings.TrimSpace(c.Query("wait")) != "0" {
+		if err := ociSvc.WaitConsoleConnectionDeleted(connID, 35*time.Second); err != nil {
+			c.JSON(http.StatusBadGateway, gin.H{"error": "已提交删除，但等待彻底终止超时: " + err.Error()})
+			return
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
 }
@@ -426,7 +439,7 @@ func handleWebSSH(c *gin.Context) {
 
 	if mode == "custom" {
 		if !sshCfg.AllowCustomTargets {
-			terminal.SendWSStatus(ws, "error", "自定义 SSH 主机未开启，请先在「系统设置 -> SSH 与终端」中开启", nil)
+			terminal.SendWSStatus(ws, "error", "自定义 SSH 主机未开启，请先在左侧「SSH 终端 -> 安全策略」中开启", nil)
 			return
 		}
 		targetHost = strings.TrimSpace(init.Host)
@@ -606,12 +619,13 @@ func buildSSHAuthMethods(init sshInitPayload) ([]ssh.AuthMethod, error) {
 // --- WebSocket: OCI Interactive Serial Console (2-hop SSH with ephemeral RSA-2048 key) ---
 
 type ociSerialInitPayload struct {
-	Type    string `json:"type"`
-	Account string `json:"account"`
-	VM      string `json:"vm"`
-	ProxyID string `json:"proxy_id"`
-	Cols    int    `json:"cols"`
-	Rows    int    `json:"rows"`
+	Type            string `json:"type"`
+	Account         string `json:"account"`
+	VM              string `json:"vm"`
+	ProxyID         string `json:"proxy_id"`
+	ReplaceExisting *bool  `json:"replace_existing"`
+	Cols            int    `json:"cols"`
+	Rows            int    `json:"rows"`
 }
 
 func handleOCISerialWS(c *gin.Context) {
@@ -653,10 +667,16 @@ func handleOCISerialWS(c *gin.Context) {
 		return
 	}
 
+	replaceExisting := true
+	if init.ReplaceExisting != nil {
+		replaceExisting = *init.ReplaceExisting
+	}
 	terminal.SendWSStatus(ws, "connecting", "正在向 OCI 创建临时串口连接...", nil)
-	created, err := ociSvc.CreateConsoleConnection(instanceID, ephemeralKey.AuthorizedPub)
+	created, err := ociSvc.EnsureCreateConsoleConnection(instanceID, ephemeralKey.AuthorizedPub, replaceExisting, func(msg string) {
+		terminal.SendWSStatus(ws, "connecting", msg, nil)
+	})
 	if err != nil {
-		terminal.SendWSStatus(ws, "error", "创建 OCI 串口连接失败（若提示连接数超限，请先清理该实例残留的旧串口连接）: "+err.Error(), nil)
+		terminal.SendWSStatus(ws, "error", "创建 OCI 串口连接失败: "+err.Error(), nil)
 		return
 	}
 	// Always clean up temporary console connection when the session ends or fails.

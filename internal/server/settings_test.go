@@ -180,6 +180,13 @@ func TestAccountDetailMasksSecretAndValidatesKeyPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfgContent := strings.Join([]string{
+		"auth=begin",
+		"[main]",
+		"enabled=false",
+		"username=admin",
+		"password_hash=" + hashPassword(t, "test-pass"),
+		"auth=end",
+		"",
 		"azure=begin",
 		"[az1]",
 		"subscription_id=sub-1",
@@ -337,5 +344,141 @@ func TestAccountDetailMasksSecretAndValidatesKeyPath(t *testing.T) {
 	router.ServeHTTP(wTrav, reqTrav)
 	if wTrav.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for backslash traversal, got %d", wTrav.Code)
+	}
+}
+
+func TestColdStartSetupFlowAndDisableAuth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dir := t.TempDir()
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(oldWD) })
+
+	// Placeholder bcrypt hash must be treated as unconfigured.
+	placeholder := config.AuthConfig{PasswordHash: "$2a$12$replace-with-bcrypt-password-hash"}
+	if placeholder.HasValidPasswordHash() {
+		t.Fatalf("expected example placeholder hash not to count as valid password")
+	}
+
+	// 1. Cold start with no config file auto-creates config/config.conf and requires setup.
+	cfg, path, err := config.LoadConfigWithPath()
+	if err != nil {
+		t.Fatalf("cold-start LoadConfigWithPath failed: %v", err)
+	}
+	if path != "config/config.conf" {
+		t.Fatalf("expected auto-created config/config.conf, got %q", path)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "config", "config.conf")); statErr != nil {
+		t.Fatalf("expected config/config.conf created on disk: %v", statErr)
+	}
+
+	authSvc, err := auth.NewAuthService(cfg.Auth)
+	if err != nil {
+		t.Fatalf("NewAuthService: %v", err)
+	}
+	if !authSvc.SetupRequired() {
+		t.Fatalf("expected SetupRequired()=true on fresh cold-start config")
+	}
+	if err := InitRuntime(cfg, path, authSvc); err != nil {
+		t.Fatalf("InitRuntime: %v", err)
+	}
+	router := SetupRouter(authSvc)
+
+	// 2. Protected APIs are blocked (401) and /api/auth advertises setup_required=true.
+	wAuth := httptest.NewRecorder()
+	router.ServeHTTP(wAuth, httptest.NewRequest(http.MethodGet, "http://app.example.com/api/auth", nil))
+	if wAuth.Code != http.StatusOK || !strings.Contains(wAuth.Body.String(), `"setup_required":true`) {
+		t.Fatalf("unexpected /api/auth response %d: %s", wAuth.Code, wAuth.Body.String())
+	}
+
+	wOverview := httptest.NewRecorder()
+	router.ServeHTTP(wOverview, httptest.NewRequest(http.MethodGet, "http://app.example.com/api/overview", nil))
+	if wOverview.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 before initial setup, got %d: %s", wOverview.Code, wOverview.Body.String())
+	}
+
+	// 3. Reject passwords shorter than 4 non-whitespace chars or mismatched confirm_password.
+	postSetup := func(payload string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://app.example.com/api/setup", bytes.NewBufferString(payload))
+		req.Header.Set("Origin", "http://app.example.com")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+
+	if w := postSetup(`{"username":"myadmin","password":" a b c ","confirm_password":" a b c "}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for <4 non-whitespace chars, got %d: %s", w.Code, w.Body.String())
+	}
+	if w := postSetup(`{"username":"myadmin","password":"abcd","confirm_password":"abce"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for password mismatch, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 4. Valid setup succeeds, enables auth, sets session cookie, and locks out future /api/setup calls.
+	wSetup := postSetup(`{"username":"myadmin","password":"pass","confirm_password":"pass"}`)
+	if wSetup.Code != http.StatusOK {
+		t.Fatalf("expected 200 for valid setup, got %d: %s", wSetup.Code, wSetup.Body.String())
+	}
+	var sessionCookie *http.Cookie
+	for _, ck := range wSetup.Result().Cookies() {
+		if ck.Name == auth.SessionCookieName {
+			sessionCookie = ck
+		}
+	}
+	if sessionCookie == nil || sessionCookie.Value == "" {
+		t.Fatalf("expected session cookie after setup")
+	}
+	if authSvc.SetupRequired() || !authSvc.Enabled() {
+		t.Fatalf("expected SetupRequired=false and Enabled=true after setup")
+	}
+
+	// Repeat setup must be rejected with 409.
+	if wDup := postSetup(`{"username":"hacker","password":"hacked","confirm_password":"hacked"}`); wDup.Code != http.StatusConflict {
+		t.Fatalf("expected 409 on duplicate setup, got %d: %s", wDup.Code, wDup.Body.String())
+	}
+
+	// Authenticated request now succeeds.
+	reqOv := httptest.NewRequest(http.MethodGet, "http://app.example.com/api/overview", nil)
+	reqOv.AddCookie(sessionCookie)
+	wOv2 := httptest.NewRecorder()
+	router.ServeHTTP(wOv2, reqOv)
+	if wOv2.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/overview after setup, got %d: %s", wOv2.Code, wOv2.Body.String())
+	}
+
+	// 5. Disable auth in settings -> persists password_hash so restart does NOT trigger setup again.
+	disableReq := httptest.NewRequest(http.MethodPost, "http://app.example.com/api/settings/auth",
+		bytes.NewBufferString(`{"enabled":false,"username":"myadmin","current_password":"pass","session_hours":12}`))
+	disableReq.Header.Set("Origin", "http://app.example.com")
+	disableReq.Header.Set("Content-Type", "application/json")
+	disableReq.AddCookie(sessionCookie)
+	wDis := httptest.NewRecorder()
+	router.ServeHTTP(wDis, disableReq)
+	if wDis.Code != http.StatusOK {
+		t.Fatalf("expected 200 disabling auth, got %d: %s", wDis.Code, wDis.Body.String())
+	}
+
+	// Simulate restart by reloading config from disk.
+	reloadedCfg, _, err := config.LoadConfigWithPath()
+	if err != nil {
+		t.Fatalf("reload config after disable: %v", err)
+	}
+	restartedAuth, err := auth.NewAuthService(reloadedCfg.Auth)
+	if err != nil {
+		t.Fatalf("restarted NewAuthService: %v", err)
+	}
+	if restartedAuth.SetupRequired() {
+		t.Fatalf("expected SetupRequired=false after admin intentionally disabled auth")
+	}
+	if restartedAuth.Enabled() {
+		t.Fatalf("expected Enabled=false after admin disabled auth")
+	}
+	if !reloadedCfg.Auth.HasValidPasswordHash() {
+		t.Fatalf("expected valid password_hash preserved so auth can be re-enabled later")
 	}
 }

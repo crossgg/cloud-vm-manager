@@ -3,6 +3,7 @@
 > **提示**：目前项目绝大部分配置均已支持在 WebUI 中直接添加、修改、上传密钥并自动持久化与热重载：
 > - **云账号与密钥文件**：WebUI 左侧「系统设置」→「云账号与配置管理」（可直接上传 `.pem` / `.json` 密钥到 `config/keys/`）
 > - **登录认证与系统更新**：WebUI 左侧「系统设置」→「登录认证」「程序更新」
+> - **WebSSH、密钥库与安全策略**：WebUI 左侧「SSH 终端」（连接主机 / SSH 密钥库 / 安全策略）；OCI 串口入口位于 OCI 实例卡片上的「串口」按钮
 > - **代理池与账号代理绑定**：WebUI 左侧「代理池」
 > - **多云 DNS 账号与绑定**：WebUI 左侧「DNS 管理」或实例卡片上的「DNS 绑定」
 > - **通知中心与交互式 Telegram Bot**：WebUI 左侧「通知与 Bot」
@@ -23,10 +24,12 @@ config/config.conf -> config/config.ini -> config/config.yaml -> config.conf -> 
 
 ```text
 config/
-├── config.conf          # 主配置：云账号（Azure/GCP/OCI）、监控参数与登录认证
+├── config.conf          # 主配置：云账号（Azure/GCP/OCI）、监控参数、登录认证与 SSH 策略
 ├── dns.conf             # DNS 配置：多云 DNS 账号（CF/阿里云/腾讯云/DNSPod）+ DNS 绑定（A / AAAA）
 ├── proxy.conf           # 代理池 + 账号代理绑定（由 WebUI 或手动维护）
 ├── notify.conf          # 通知触发点、交互式 Telegram Bot 与单向推送渠道配置
+├── ssh_vault.json       # WebSSH 加密凭证与命名私钥库（AES-256-GCM）
+├── .ssh_vault.key       # SSH 密钥库独立主密钥（权限 0600）
 ├── vm_cache.json        # 实例列表概览持久化缓存
 ├── oci_create_tasks.json# OCI 创建/抢购任务持久化记录
 └── keys/                # 密钥文件目录（Docker 路径为 /app/config/keys/xxx.pem）
@@ -34,7 +37,7 @@ config/
     └── oci.pem
 ```
 
-初始化示例：
+首次启动若不存在配置文件，程序会自动生成 `config/config.conf` 并在浏览器引导首次设置管理员密码；如需手动预置初始化示例：
 
 ```bash
 mkdir -p config/keys
@@ -45,9 +48,9 @@ cp config/config.example.conf config/config.conf
 
 ---
 
-## 登录认证（`config/config.conf`）
+## 登录认证与 SSH 终端策略（`config/config.conf`）
 
-如需将服务暴露到公网，建议开启认证并配合 HTTPS 反向代理使用：
+新部署未设置有效 `password_hash` 时，访问面板会强制要求完成首次管理员密码设置（至少 4 个非空字符，两次输入确认）；设置完成后可随时在后台「系统设置 → 登录认证」关闭密码验证（保留原 `password_hash`，重启不会重复初始化）。如需无界面预置认证配置：
 
 ```ini
 auth=begin
@@ -59,6 +62,13 @@ session_secret=your-random-secret-at-least-32-chars
 session_hours=12
 cookie_secure=true
 auth=end
+
+# 可选：WebSSH 目标范围控制（默认均关闭，仅限连接面板托管 VM）
+ssh=begin
+[main]
+allow_custom_targets=false
+allow_private_targets=false
+ssh=end
 ```
 
 - `password_hash`：使用 bcrypt 生成的密码哈希（cost 建议 `12`），不存明文密码；如果在 WebUI「系统设置」修改密码，后端会自动转为 bcrypt 哈希并重置 `session_secret`。
@@ -155,13 +165,14 @@ proxy_binding=end
 
 ## 多云 DNS 配置（`config/dns.conf`）
 
-支持在 WebUI「DNS 管理 -> DNS 账号配置」直接增改并热重载，也可手动在 `config/dns.conf` 中维护；支持 **Cloudflare**（API Token + Zone ID）、**阿里云 DNS (`alidns`)**、**腾讯云 DNS (`tencent`，`cn`/`intl`)** 与 **DNSPod (`dnspod`，`cn`/`intl`)**：
+支持在 WebUI「DNS 管理 -> DNS 账号配置」直接增改并热重载，也可手动在 `config/dns.conf` 中维护；支持 **Cloudflare**（API Token，Zone ID 可选）、**阿里云 DNS (`alidns`)**、**腾讯云 DNS (`tencent`，`cn`/`intl`)** 与 **DNSPod (`dnspod`，`cn`/`intl`)**：
 
 ```ini
 cloudflare=begin
 [cf01]
 remark=主站 Cloudflare
 api_token=your-cloudflare-api-token
+# zone_id 可选：单域名填写可跳过查询（仅需 DNS:Edit）；留空或配置多个域名时自动按 domains 查询并缓存（需 Zone:Read）
 zone_id=your-zone-id
 domains=example.com
 cloudflare=end

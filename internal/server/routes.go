@@ -32,6 +32,9 @@ func SetupRouter(authService *auth.AuthService) *gin.Engine {
 	authService.Register(r)
 	r.Use(authService.Middleware())
 
+	// Initial administrator password setup (only available before a valid password is configured)
+	r.POST("/api/setup", setupInitialAuth)
+
 	// Overview
 	r.GET("/api/overview", getOverview)
 
@@ -253,6 +256,10 @@ func SetupRouter(authService *auth.AuthService) *gin.Engine {
 func registerPages(r *gin.Engine, a *auth.AuthService) {
 	r.GET("/", func(c *gin.Context) {
 		auth.NoStore(c)
+		if a.SetupRequired() {
+			c.File(PublicAssetPath("login.html"))
+			return
+		}
 		if a.Enabled() {
 			if _, ok := a.ValidSession(c); !ok {
 				c.File(PublicAssetPath("login.html"))
@@ -264,6 +271,10 @@ func registerPages(r *gin.Engine, a *auth.AuthService) {
 
 	r.GET("/terminal", func(c *gin.Context) {
 		auth.NoStore(c)
+		if a.SetupRequired() {
+			c.Redirect(http.StatusFound, "/login")
+			return
+		}
 		if a.Enabled() {
 			if _, ok := a.ValidSession(c); !ok {
 				c.Redirect(http.StatusFound, "/login")
@@ -275,6 +286,10 @@ func registerPages(r *gin.Engine, a *auth.AuthService) {
 
 	r.GET("/login", func(c *gin.Context) {
 		auth.NoStore(c)
+		if a.SetupRequired() {
+			c.File(PublicAssetPath("login.html"))
+			return
+		}
 		if !a.Enabled() {
 			c.Redirect(http.StatusFound, "/")
 			return
@@ -298,7 +313,7 @@ func registerPages(r *gin.Engine, a *auth.AuthService) {
 			c.AbortWithStatus(http.StatusNotFound)
 			return
 		}
-		if a.Enabled() {
+		if a.SetupRequired() || a.Enabled() {
 			if _, ok := a.ValidSession(c); !ok && !isLoginAsset(requested) {
 				c.AbortWithStatus(http.StatusUnauthorized)
 				return

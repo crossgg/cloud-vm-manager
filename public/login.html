@@ -27,8 +27,8 @@
         <div style="display: flex; align-items: center; gap: 14px;">
           <span class="brand-mark">VM</span>
           <div>
-            <h1>多云 VM 管理面板</h1>
-            <p>登录后才能查看和操作机器</p>
+            <h1 id="login-title">多云 VM 管理面板</h1>
+            <p id="login-subtitle">登录后才能查看和操作机器</p>
           </div>
         </div>
         <button id="theme-toggle" class="ghost-btn" type="button" title="切换主题" style="min-height: 34px; padding: 0 10px; margin-left: auto;">
@@ -36,15 +36,23 @@
         </button>
       </div>
 
+      <div id="setup-notice" style="display:none; padding: 10px 12px; border-radius: 8px; background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.28); color: var(--text); font-size: 12.5px; line-height: 1.5; margin-bottom: 14px;">
+        首次部署请先设置管理员密码（至少 4 个非空字符，需输入两次确认）。设置完成后，可随时在后台「系统设置 → 登录认证」中修改或关闭密码验证。
+      </div>
+
       <label class="field">
         <span>用户名</span>
         <input id="login-username" type="text" autocomplete="username" required autofocus>
       </label>
       <label class="field">
-        <span>密码</span>
+        <span id="login-password-label">密码</span>
         <input id="login-password" type="password" autocomplete="current-password" required>
       </label>
-      <button class="primary-btn" type="submit">登录</button>
+      <label class="field" id="login-confirm-wrap" hidden>
+        <span>确认密码</span>
+        <input id="login-password-confirm" type="password" autocomplete="new-password" placeholder="请再次输入相同密码">
+      </label>
+      <button id="login-submit-btn" class="primary-btn" type="submit">登录</button>
       <div id="login-error" class="login-error" role="alert"></div>
     </form>
   </main>
