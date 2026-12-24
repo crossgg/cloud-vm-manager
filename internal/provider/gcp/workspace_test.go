@@ -166,3 +166,114 @@ func TestGCPWorkspaceCreateOptionsLaunchAndResourceCleanup(t *testing.T) {
 		t.Fatalf("CleanupResources failed: deleted=%v errs=%v paths=%v", deleted, errs, deletedPaths)
 	}
 }
+
+func TestGCPDeleteInstance(t *testing.T) {
+	origBase := gcpComputeBaseURL
+	origPoll := gcpPollInterval
+	gcpPollInterval = 2 * time.Millisecond
+	defer func() {
+		gcpComputeBaseURL = origBase
+		gcpPollInterval = origPoll
+	}()
+
+	var currentInstance map[string]interface{}
+	var autoDeleteCalls []string
+	var deletedPaths []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && p == "/projects/proj-1/zones/us-central1-a/instances/vm-del":
+			_ = json.NewEncoder(w).Encode(currentInstance)
+		case r.Method == http.MethodPost && p == "/projects/proj-1/zones/us-central1-a/instances/vm-del/setDiskAutoDelete":
+			autoDeleteCalls = append(autoDeleteCalls, r.URL.RawQuery)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"name": "op-ad", "status": "DONE"})
+		case r.Method == http.MethodGet && p == "/projects/proj-1/regions/us-central1/addresses":
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"items": []map[string]interface{}{
+					{"name": "static-1", "address": "34.10.20.30", "addressType": "EXTERNAL", "ipVersion": "IPV4", "status": "IN_USE"},
+				},
+			})
+		case r.Method == http.MethodDelete:
+			deletedPaths = append(deletedPaths, p)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"name": "op-del", "status": "DONE"})
+		default:
+			t.Fatalf("unexpected GCP request: %s %s", r.Method, p)
+		}
+	}))
+	defer srv.Close()
+	gcpComputeBaseURL = srv.URL
+
+	svc := NewGCPService(config.GCPConfig{Name: "gcp-1", ProjectID: "proj-1"})
+	svc.token = "tok"
+	svc.tokenExp = time.Now().Add(time.Hour)
+
+	// Case 1: Delete instance, enable boot disk autoDelete, and release bound static IP.
+	currentInstance = map[string]interface{}{
+		"name": "vm-del",
+		"zone": "zones/us-central1-a",
+		"disks": []map[string]interface{}{
+			{"boot": true, "autoDelete": false, "deviceName": "boot-disk-1"},
+		},
+		"networkInterfaces": []map[string]interface{}{
+			{"name": "nic0", "accessConfigs": []map[string]interface{}{{"natIP": "34.10.20.30"}}},
+		},
+	}
+	logs, err := svc.DeleteInstance("us-central1-a|vm-del", GCPDeleteInstanceOptions{
+		PreserveBootDisk: false,
+		ReleaseStaticIPs: true,
+	})
+	if err != nil {
+		t.Fatalf("DeleteInstance default failed: %v logs=%v", err, logs)
+	}
+	if len(autoDeleteCalls) != 1 || autoDeleteCalls[0] != "autoDelete=true&deviceName=boot-disk-1" {
+		t.Fatalf("unexpected setDiskAutoDelete calls: %v", autoDeleteCalls)
+	}
+	if len(deletedPaths) != 2 ||
+		deletedPaths[0] != "/projects/proj-1/zones/us-central1-a/instances/vm-del" ||
+		deletedPaths[1] != "/projects/proj-1/regions/us-central1/addresses/static-1" {
+		t.Fatalf("unexpected delete order/paths: %v", deletedPaths)
+	}
+
+	// Case 2: Preserve boot disk and keep static IP.
+	autoDeleteCalls = nil
+	deletedPaths = nil
+	currentInstance = map[string]interface{}{
+		"name": "vm-del",
+		"zone": "zones/us-central1-a",
+		"disks": []map[string]interface{}{
+			{"boot": true, "autoDelete": true, "deviceName": "boot-disk-1"},
+		},
+		"networkInterfaces": []map[string]interface{}{
+			{"name": "nic0", "accessConfigs": []map[string]interface{}{{"natIP": "34.10.20.30"}}},
+		},
+	}
+	if _, err := svc.DeleteInstance("us-central1-a|vm-del", GCPDeleteInstanceOptions{
+		PreserveBootDisk: true,
+		ReleaseStaticIPs: false,
+	}); err != nil {
+		t.Fatalf("DeleteInstance preserve failed: %v", err)
+	}
+	if len(autoDeleteCalls) != 1 || autoDeleteCalls[0] != "autoDelete=false&deviceName=boot-disk-1" {
+		t.Fatalf("expected autoDelete=false call, got: %v", autoDeleteCalls)
+	}
+	if len(deletedPaths) != 1 || deletedPaths[0] != "/projects/proj-1/zones/us-central1-a/instances/vm-del" {
+		t.Fatalf("expected only instance delete, got: %v", deletedPaths)
+	}
+
+	// Case 3: Block when deletionProtection is enabled.
+	autoDeleteCalls = nil
+	deletedPaths = nil
+	currentInstance = map[string]interface{}{
+		"name":               "vm-del",
+		"zone":               "zones/us-central1-a",
+		"deletionProtection": true,
+	}
+	if _, err := svc.DeleteInstance("us-central1-a|vm-del", GCPDeleteInstanceOptions{}); err == nil {
+		t.Fatalf("expected error when deletionProtection is true")
+	}
+	if len(deletedPaths) != 0 {
+		t.Fatalf("expected no delete calls when protected, got: %v", deletedPaths)
+	}
+}

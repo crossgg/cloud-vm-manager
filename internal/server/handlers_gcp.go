@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -183,5 +184,47 @@ func cleanupGCPResources(c *gin.Context) {
 		"success": len(errs) == 0,
 		"deleted": deleted,
 		"errors":  errs,
+	})
+}
+
+func terminateGCPInstance(c *gin.Context) {
+	instanceID := c.Param("name")
+	gcpSvc, ok := getGCPService(c)
+	if !ok {
+		return
+	}
+
+	var payload struct {
+		PreserveBootVolume bool  `json:"preserveBootVolume"`
+		PreserveBootDisk   bool  `json:"preserveBootDisk"`
+		ReleaseStaticIPs   *bool `json:"releaseStaticIps"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil && err != io.EOF {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	preserveBoot := payload.PreserveBootDisk || payload.PreserveBootVolume
+	releaseStaticIPs := true
+	if payload.ReleaseStaticIPs != nil {
+		releaseStaticIPs = *payload.ReleaseStaticIPs
+	}
+
+	logs, err := gcpSvc.DeleteInstance(instanceID, gcp.GCPDeleteInstanceOptions{
+		PreserveBootDisk: preserveBoot,
+		ReleaseStaticIPs: releaseStaticIPs,
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "logs": logs})
+		return
+	}
+	msg := "已删除 GCP 实例"
+	if preserveBoot {
+		msg = "已删除 GCP 实例（启动盘已保留）"
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": msg,
+		"logs":    logs,
 	})
 }

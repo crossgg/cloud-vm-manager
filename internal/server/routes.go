@@ -101,10 +101,10 @@ func SetupRouter(authService *auth.AuthService) *gin.Engine {
 	r.POST("/api/vm/:provider/:account/:name/update-dns", updateDNS)
 	r.GET("/api/refresh/:provider/:account/:name", refreshVM)
 
-	// OCI edit & security
+	// VM edit, terminate & OCI security
 	r.GET("/api/vm/:provider/:account/:name/edit-options", getOCIInstanceEditOptions)
 	r.POST("/api/vm/:provider/:account/:name/edit", updateOCIInstance)
-	r.POST("/api/vm/:provider/:account/:name/terminate", terminateOCIInstance)
+	r.POST("/api/vm/:provider/:account/:name/terminate", terminateVM)
 	r.GET("/api/vm/:provider/:account/:name/security-lists", listOCISecurityLists)
 	r.POST("/api/vm/:provider/:account/:name/security-lists/:listID/rules", saveOCISecurityListRules)
 	r.GET("/api/vm/:provider/:account/:name/network-security-groups", listOCINetworkSecurityGroups)

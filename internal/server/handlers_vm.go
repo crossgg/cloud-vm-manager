@@ -208,6 +208,17 @@ func updateDNS(c *gin.Context) {
 	})
 }
 
+func terminateVM(c *gin.Context) {
+	switch strings.ToLower(strings.TrimSpace(c.Param("provider"))) {
+	case "gcp":
+		terminateGCPInstance(c)
+	case "oci":
+		terminateOCIInstance(c)
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("provider %q does not support instance termination", c.Param("provider"))})
+	}
+}
+
 func refreshVM(c *gin.Context) {
 	name := c.Param("name")
 	service, cloudflare, ok := getCloudService(c)

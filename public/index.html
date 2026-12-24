@@ -2340,11 +2340,17 @@
         <div class="oci-terminate-options">
           <label class="radio-label">
             <input type="radio" name="oci-terminate-boot" value="false" checked>
-            <span>删除实例（同时删除引导卷）</span>
+            <span id="oci-terminate-boot-delete-label">删除实例（同时删除引导卷）</span>
           </label>
           <label class="radio-label">
             <input type="radio" name="oci-terminate-boot" value="true">
-            <span>删除实例（保留引导卷）</span>
+            <span id="oci-terminate-boot-keep-label">删除实例（保留引导卷）</span>
+          </label>
+        </div>
+        <div id="gcp-terminate-extra" class="oci-terminate-options" hidden>
+          <label class="switch-row compact">
+            <input id="gcp-terminate-release-static-ip" type="checkbox" checked>
+            <span>同时释放关联的静态外部 IP（临时 IP 自动释放；额外数据盘可在「资源与静态 IP」清理）</span>
           </label>
         </div>
         <label class="field">

@@ -791,6 +791,7 @@ function renderVMCard(vm) {
   const ipv6Badge = ipv6List.length > 1 ? ` (+${ipv6List.length - 1})` : '';
   const dnsEnabled = Boolean(vm.dnsEnabled);
   const isOCI = provider === 'oci';
+  const canTerminate = isOCI || provider === 'gcp';
   const supportsIPManage = isOCI || provider === 'azure' || provider === 'gcp';
 
   return `
@@ -843,7 +844,7 @@ function renderVMCard(vm) {
         ${isOCI ? '<button class="action-btn boot-volume" type="button" data-action="boot-volume">启动盘</button>' : ''}
         ${isOCI ? '<button class="action-btn security-list" type="button" data-action="security-list">安全规则</button>' : ''}
         <button class="action-btn firewall" type="button" data-action="firewall">防火墙</button>
-        ${isOCI ? '<button class="action-btn oci-ip-btn-danger" type="button" data-action="terminate">删除实例</button>' : ''}
+        ${canTerminate ? '<button class="action-btn oci-ip-btn-danger" type="button" data-action="terminate">删除实例</button>' : ''}
       </div>
     </article>
   `;
@@ -5459,7 +5460,19 @@ function openOCITerminateModal(vm) {
   const modal = document.getElementById('oci-terminate-modal');
   if (!modal) return;
 
+  const isGCP = vm.provider === 'gcp';
   const name = vm.name || vm.id || '';
+  const titleEl = document.getElementById('oci-terminate-title');
+  if (titleEl) titleEl.textContent = isGCP ? '删除 GCP 实例' : '删除 OCI 实例';
+  const delLabel = document.getElementById('oci-terminate-boot-delete-label');
+  if (delLabel) delLabel.textContent = isGCP ? '删除实例（同时删除启动盘）' : '删除实例（同时删除引导卷）';
+  const keepLabel = document.getElementById('oci-terminate-boot-keep-label');
+  if (keepLabel) keepLabel.textContent = isGCP ? '删除实例（保留启动盘）' : '删除实例（保留引导卷）';
+  const gcpExtra = document.getElementById('gcp-terminate-extra');
+  if (gcpExtra) gcpExtra.hidden = !isGCP;
+  const releaseIPChk = document.getElementById('gcp-terminate-release-static-ip');
+  if (releaseIPChk) releaseIPChk.checked = true;
+
   document.getElementById('oci-terminate-target-name').textContent = name;
   document.getElementById('oci-terminate-expected-name').textContent = name;
   const input = document.getElementById('oci-terminate-confirm-input');
@@ -5485,26 +5498,34 @@ function closeOCITerminateModal() {
 async function confirmOCITerminate() {
   if (!ociTerminateVM) return;
   const vm = ociTerminateVM;
+  const isGCP = vm.provider === 'gcp';
   const inputVal = document.getElementById('oci-terminate-confirm-input')?.value?.trim() || '';
   if (inputVal !== (vm.name || vm.id)) return;
 
   const preserveBootVolume = document.querySelector('input[name="oci-terminate-boot"]:checked')?.value === 'true';
+  const releaseStaticIps = Boolean(document.getElementById('gcp-terminate-release-static-ip')?.checked);
   const btn = document.getElementById('oci-terminate-confirm');
   const msgEl = document.getElementById('oci-terminate-message');
   if (btn) btn.disabled = true;
   if (msgEl) {
-    msgEl.textContent = '正在提交删除请求...';
+    msgEl.textContent = isGCP ? '正在删除 GCP 实例并等待操作完成...' : '正在提交删除请求...';
     msgEl.className = 'form-message';
   }
 
   try {
+    const body = isGCP
+      ? { preserveBootDisk: preserveBootVolume, releaseStaticIps }
+      : { preserveBootVolume };
     const res = await fetchJSON(`/api/vm/${encodeURIComponent(vm.provider)}/${encodeURIComponent(vm.accountId)}/${encodeURIComponent(vm.id)}/terminate`, {
       method: 'POST',
-      body: { preserveBootVolume }
+      body
     });
-    addLog(`${res.message || '已删除 OCI 实例'}：${vm.name}`, 'success');
+    if (Array.isArray(res.logs)) {
+      res.logs.forEach(l => addLog(l, l.startsWith('警告') ? 'error' : 'info'));
+    }
+    addLog(`${res.message || (isGCP ? '已删除 GCP 实例' : '已删除 OCI 实例')}：${vm.name}`, 'success');
     closeOCITerminateModal();
-    setTimeout(() => fetchVMs(), 2500);
+    setTimeout(() => fetchVMs(), isGCP ? 500 : 2500);
   } catch (err) {
     if (msgEl) {
       msgEl.textContent = err.message;

@@ -609,3 +609,124 @@ func (g *GCPService) CleanupResources(ids []string) ([]string, []string) {
 	}
 	return deleted, errs
 }
+
+type GCPDeleteInstanceOptions struct {
+	PreserveBootDisk bool `json:"preserveBootDisk"`
+	ReleaseStaticIPs bool `json:"releaseStaticIps"`
+}
+
+func (g *GCPService) DeleteInstance(id string, opts GCPDeleteInstanceOptions) ([]string, error) {
+	zone, name, err := parseGCPID(id)
+	if err != nil {
+		return nil, err
+	}
+	region := regionFromZone(zone)
+
+	instance, err := g.rawInstance(zone, name)
+	if err != nil {
+		return nil, fmt.Errorf("读取 GCP 实例 %s 失败: %w", name, err)
+	}
+	if protected, _ := instance["deletionProtection"].(bool); protected {
+		return nil, fmt.Errorf("实例 %s 已开启删除保护 (deletionProtection)，请先在 GCP 控制台关闭后再删除", name)
+	}
+
+	logs := make([]string, 0, 4)
+
+	// Adjust boot disk autoDelete only when it differs from the requested mode.
+	wantAutoDelete := !opts.PreserveBootDisk
+	if disks, ok := instance["disks"].([]interface{}); ok {
+		for _, rawDisk := range disks {
+			disk, ok := rawDisk.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			isBoot, _ := disk["boot"].(bool)
+			if !isBoot {
+				continue
+			}
+			curAutoDelete, _ := disk["autoDelete"].(bool)
+			deviceName := valueOrDefault(stringValue(disk["deviceName"]), resourceTail(stringValue(disk["source"])))
+			if curAutoDelete != wantAutoDelete && deviceName != "" {
+				q := url.Values{
+					"autoDelete": {fmt.Sprintf("%t", wantAutoDelete)},
+					"deviceName": {deviceName},
+				}
+				endpoint := fmt.Sprintf(
+					"%s/projects/%s/zones/%s/instances/%s/setDiskAutoDelete?%s",
+					gcpComputeBaseURL,
+					url.PathEscape(g.Account.ProjectID),
+					url.PathEscape(zone),
+					url.PathEscape(name),
+					q.Encode(),
+				)
+				if err := g.requestOperation("POST", endpoint, nil); err != nil {
+					return logs, fmt.Errorf("设置启动盘 %s 自动删除属性失败: %w", deviceName, err)
+				}
+				if opts.PreserveBootDisk {
+					logs = append(logs, fmt.Sprintf("已将启动盘 %s 设为保留（不随实例删除）", deviceName))
+				} else {
+					logs = append(logs, fmt.Sprintf("已将启动盘 %s 设为随实例一并删除", deviceName))
+				}
+			}
+		}
+	}
+
+	// Collect regional static external IPs attached to this instance before deletion.
+	staticAddrs := make([]string, 0)
+	if opts.ReleaseStaticIPs {
+		addrByIP, _ := g.listRegionalAddresses(region)
+		seen := make(map[string]bool)
+		if nics, ok := instance["networkInterfaces"].([]interface{}); ok {
+			for _, rawNIC := range nics {
+				nic, ok := rawNIC.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if acs, ok := nic["accessConfigs"].([]interface{}); ok {
+					for _, rawAC := range acs {
+						ac, ok := rawAC.(map[string]interface{})
+						if !ok {
+							continue
+						}
+						natIP := strings.TrimSpace(stringValue(ac["natIP"]))
+						if natIP == "" {
+							continue
+						}
+						if addrRes, ok := addrByIP[natIP]; ok {
+							addrName := strings.TrimSpace(stringValue(addrRes["name"]))
+							if addrName != "" && !seen[addrName] {
+								seen[addrName] = true
+								staticAddrs = append(staticAddrs, addrName)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	deleteURL := fmt.Sprintf(
+		"%s/projects/%s/zones/%s/instances/%s",
+		gcpComputeBaseURL,
+		url.PathEscape(g.Account.ProjectID),
+		url.PathEscape(zone),
+		url.PathEscape(name),
+	)
+	if err := g.requestOperation("DELETE", deleteURL, nil); err != nil {
+		return logs, fmt.Errorf("删除 GCP 实例 %s 失败: %w", name, err)
+	}
+	if opts.PreserveBootDisk {
+		logs = append(logs, fmt.Sprintf("已删除 GCP 实例 %s（启动盘已保留）", name))
+	} else {
+		logs = append(logs, fmt.Sprintf("已删除 GCP 实例 %s（启动盘已一并删除）", name))
+	}
+
+	for _, addrName := range staticAddrs {
+		if err := g.deleteStaticAddress(region, addrName); err != nil {
+			logs = append(logs, fmt.Sprintf("警告：实例已删除，但释放静态 IP %s 失败: %v", addrName, err))
+			continue
+		}
+		logs = append(logs, fmt.Sprintf("已释放关联的静态外部 IP: %s (%s)", addrName, region))
+	}
+	return logs, nil
+}
